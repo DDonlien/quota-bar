@@ -74,7 +74,7 @@ final class RefreshCoordinator: ObservableObject {
         self.providerTimeout = providerTimeout
 
         let cachedSnapshots = Self.sortedSnapshots(
-            snapshotCacheStore.loadAll(),
+            snapshotCacheStore.loadAll().filter { PreferencesStore.shared.isEnabled(kind: $0.kind) },
             order: PreferencesStore.shared.providerOrder()
         )
         self.state = DashboardState(

@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 import Testing
 @testable import QuotaBar
@@ -122,6 +123,41 @@ struct AntigravityCLISessionProviderTests {
         } catch {
             Issue.record("非 QuotaFetchError: \(error)")
         }
+    }
+
+    @Test("injects macOS system proxy settings and disables auto-update for agy subprocess")
+    func injectsSystemProxySettings() {
+        let proxySettings: [String: Any] = [
+            kCFNetworkProxiesHTTPEnable as String: 1,
+            kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
+            kCFNetworkProxiesHTTPPort as String: 7890,
+            kCFNetworkProxiesHTTPSEnable as String: 1,
+            kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
+            kCFNetworkProxiesHTTPSPort as String: 7890,
+            kCFNetworkProxiesSOCKSEnable as String: 1,
+            kCFNetworkProxiesSOCKSProxy as String: "127.0.0.1",
+            kCFNetworkProxiesSOCKSPort as String: 7890,
+            kCFNetworkProxiesExceptionsList as String: ["*.local"],
+        ]
+
+        let env = AntigravityCLISessionProvider.buildAgySubprocessEnvironment(
+            base: ["PATH": "/usr/bin"],
+            systemProxySettings: proxySettings
+        )
+        #expect(env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true")
+        #expect(env["HTTP_PROXY"] == "http://127.0.0.1:7890")
+        #expect(env["HTTPS_PROXY"] == "http://127.0.0.1:7890")
+        #expect(env["ALL_PROXY"] == "socks5://127.0.0.1:7890")
+        #expect(env["NO_PROXY"]?.contains("127.0.0.1") == true)
+        #expect(env["NO_PROXY"]?.contains("localhost") == true)
+
+        // 外部已显式设置时不被覆盖
+        let preserved = AntigravityCLISessionProvider.buildAgySubprocessEnvironment(
+            base: ["HTTPS_PROXY": "http://10.0.0.1:8888"],
+            systemProxySettings: proxySettings
+        )
+        #expect(preserved["HTTPS_PROXY"] == "http://10.0.0.1:8888")
+        #expect(preserved["HTTP_PROXY"] == "http://127.0.0.1:7890")
     }
 }
 

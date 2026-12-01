@@ -1,4 +1,5 @@
 import Foundation
+import CFNetwork
 
 /// Antigravity 真实 CLI 层：拉起 `agy` 交互会话后复用其本地 RPC 拿结构化额度。
 ///
@@ -133,6 +134,10 @@ final class AntigravityCLISessionProvider: QuotaProvider, @unchecked Sendable {
         // /usr/bin/script 提供 PTY，agy 交互会话才会启动（并拉起本地 RPC endpoint）。
         process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
         process.arguments = ["-q", "/dev/null", agyPath]
+        process.environment = buildAgySubprocessEnvironment(
+            base: ProcessInfo.processInfo.environment,
+            systemProxySettings: currentSystemProxySettings()
+        )
         let stdinPipe = Pipe()  // 保持打开但不写入，避免 agy 读到 EOF 立即退出
         process.standardInput = stdinPipe
         process.standardOutput = FileHandle.nullDevice
@@ -143,6 +148,72 @@ final class AntigravityCLISessionProvider: QuotaProvider, @unchecked Sendable {
             throw QuotaFetchError.sourceUnavailable(detail: "agy 启动失败：\(error.localizedDescription)")
         }
         return AgyProcessSession(process: process, stdinPipe: stdinPipe, preexistingPIDs: preexistingPIDs)
+    }
+
+    /// GUI App 从 launchd 启动时默认没有 shell 里的 HTTP_PROXY/HTTPS_PROXY；
+    /// Go 实现的 `agy` 二进制只读环境变量而不读 macOS SystemConfiguration 代理，
+    /// 因此将系统代理设置注入子进程环境（若外部未显式设置），并禁用后台探测触发自动更新。
+    static func buildAgySubprocessEnvironment(
+        base: [String: String],
+        systemProxySettings: [String: Any]?
+    ) -> [String: String] {
+        var env = base
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+        guard let settings = systemProxySettings else { return env }
+
+        let hasKey: (String) -> Bool = { name in
+            let lower = name.lowercased()
+            return env.contains { key, value in
+                key.lowercased() == lower && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+        }
+
+        if !hasKey("HTTP_PROXY"),
+           let enabled = settings[kCFNetworkProxiesHTTPEnable as String] as? NSNumber,
+           enabled.intValue != 0,
+           let host = settings[kCFNetworkProxiesHTTPProxy as String] as? String, !host.isEmpty,
+           let port = settings[kCFNetworkProxiesHTTPPort as String] as? NSNumber, port.intValue > 0 {
+            let proxyURL = "http://\(host):\(port.intValue)"
+            env["HTTP_PROXY"] = proxyURL
+            env["http_proxy"] = proxyURL
+        }
+
+        if !hasKey("HTTPS_PROXY"),
+           let enabled = settings[kCFNetworkProxiesHTTPSEnable as String] as? NSNumber,
+           enabled.intValue != 0,
+           let host = settings[kCFNetworkProxiesHTTPSProxy as String] as? String, !host.isEmpty,
+           let port = settings[kCFNetworkProxiesHTTPSPort as String] as? NSNumber, port.intValue > 0 {
+            let proxyURL = "http://\(host):\(port.intValue)"
+            env["HTTPS_PROXY"] = proxyURL
+            env["https_proxy"] = proxyURL
+        }
+
+        if !hasKey("ALL_PROXY"),
+           let enabled = settings[kCFNetworkProxiesSOCKSEnable as String] as? NSNumber,
+           enabled.intValue != 0,
+           let host = settings[kCFNetworkProxiesSOCKSProxy as String] as? String, !host.isEmpty,
+           let port = settings[kCFNetworkProxiesSOCKSPort as String] as? NSNumber, port.intValue > 0 {
+            let proxyURL = "socks5://\(host):\(port.intValue)"
+            env["ALL_PROXY"] = proxyURL
+            env["all_proxy"] = proxyURL
+        }
+
+        if !hasKey("NO_PROXY") {
+            var exceptions = (settings[kCFNetworkProxiesExceptionsList as String] as? [String]) ?? []
+            for loopback in ["localhost", "127.0.0.1", "::1"] where !exceptions.contains(loopback) {
+                exceptions.append(loopback)
+            }
+            let noProxy = exceptions.joined(separator: ",")
+            env["NO_PROXY"] = noProxy
+            env["no_proxy"] = noProxy
+        }
+
+        return env
+    }
+
+    private static func currentSystemProxySettings() -> [String: Any]? {
+        guard let unmanaged = CFNetworkCopySystemProxySettings() else { return nil }
+        return unmanaged.takeRetainedValue() as? [String: Any]
     }
 
     /// 当前所有 agy 进程 pid。

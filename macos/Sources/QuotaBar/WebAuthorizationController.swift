@@ -142,7 +142,9 @@ extension ProviderKind {
         case .minimax:
             return URL(string: "https://www.minimax.io/")
         case .antigravity:
-            return URL(string: "https://antigravity.google/g1-upgrade")
+            // Google 账号在嵌入式 WKWebView 中无法完成 Passkey / Touch ID 登录，且
+            // Antigravity 额度/档位/周期已完全通过本地 daemon RPC / CLI 刷新，不再提供 WebView 授权入口。
+            return nil
         case .zcode:
             return URL(string: "https://z.ai/")
         case .opencode:

@@ -101,6 +101,7 @@ struct MenuView: View {
     /// 会原地重渲染，不需要重建 NSMenuItem / 避免 dropdown 必须开关才看到新数据。
     @ObservedObject var coordinator: RefreshCoordinator
     let onHideKind: ((ProviderKind) -> Void)?
+    let onContentHeightChange: ((CGFloat) -> Void)?
     @State private var preferencesRevision = 0
 
     private var state: DashboardState { coordinator.state }
@@ -110,10 +111,12 @@ struct MenuView: View {
 
     init(
         coordinator: RefreshCoordinator,
-        onHideKind: ((ProviderKind) -> Void)? = nil
+        onHideKind: ((ProviderKind) -> Void)? = nil,
+        onContentHeightChange: ((CGFloat) -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.onHideKind = onHideKind
+        self.onContentHeightChange = onContentHeightChange
     }
 
     var body: some View {
@@ -130,6 +133,12 @@ struct MenuView: View {
         .background(Color.clear)
         .foregroundStyle(Palette.text)
         .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { newHeight in
+            guard newHeight > 0 else { return }
+            onContentHeightChange?(newHeight)
+        }
         .id(preferencesRevision)
         .onReceive(NotificationCenter.default.publisher(for: .quotaPreferencesDidChange)) { _ in
             preferencesRevision &+= 1
@@ -494,12 +503,7 @@ private struct NeedsConfigurationRow: View {
     }
 
     private static func webAuthorizationTitle(for kind: ProviderKind) -> String {
-        switch kind {
-        case .antigravity:
-            return "备用：打开 WebView 授权"
-        default:
-            return "打开 WebView 授权"
-        }
+        "打开 WebView 授权"
     }
 }
 

@@ -327,13 +327,9 @@ enum SubscriptionExpirySources {
                 ),
             ]
         case .antigravity:
-            return [
-                .headlessDOM(
-                    id: "antigravity-settings-page",
-                    cookieDomains: ["antigravity.google", "google.com", "accounts.google.com"],
-                    harvester: AntigravityHarvester()
-                ),
-            ]
+            // Antigravity 完全走本地 daemon RPC / CLI；Google 账号无法在嵌入式 WKWebView 中完成
+            // Passkey / 指纹登录，不再挂 headlessDOM 以避免在下拉面板展示失效的「打开 WebView 授权」。
+            return []
         default:
             return []
         }

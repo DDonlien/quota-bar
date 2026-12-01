@@ -47,11 +47,9 @@ struct HarvestersTests {
         #expect(harvester?.identifier == "minimax-harvester")
     }
 
-    @Test("Antigravity → AntigravityHarvester")
-    func antigravityHarvester() {
-        let harvester = Harvesters.harvester(for: .antigravity)
-        #expect(harvester is AntigravityHarvester)
-        #expect(harvester?.identifier == "antigravity-harvester")
+    @Test("Antigravity 不再注册 headless WebView harvester（完全走本地 daemon RPC）")
+    func antigravityHarvesterDisabled() {
+        #expect(Harvesters.harvester(for: .antigravity) == nil)
     }
 
     @Test("Kimi → KimiHarvester（membership 页 headless 兜底）")
@@ -72,7 +70,7 @@ struct HarvestersTests {
         #expect(Harvesters.harvester(for: .trae) == nil)
     }
 
-    @Test("supportedKinds 包含 7 个过期日 headless provider（含 openai 共享和 Kimi）")
+    @Test("supportedKinds 包含 6 个过期日 headless provider（含 openai 共享和 Kimi，不含 Antigravity）")
     func supportedKinds() {
         let kinds = Set(Harvesters.supportedKinds)
         #expect(kinds.contains(.codex))
@@ -80,9 +78,9 @@ struct HarvestersTests {
         #expect(kinds.contains(.claude))
         #expect(kinds.contains(.cursor))
         #expect(kinds.contains(.minimax))
-        #expect(kinds.contains(.antigravity))
+        #expect(!kinds.contains(.antigravity))
         #expect(kinds.contains(.kimi))
-        #expect(kinds.count == 7)
+        #expect(kinds.count == 6)
     }
 
     @Test("每个 harvester 的 pageURL 是 https URL")

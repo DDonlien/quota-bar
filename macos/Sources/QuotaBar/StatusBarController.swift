@@ -12,7 +12,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let coordinator: RefreshCoordinator
     private var cancellables: Set<AnyCancellable> = []
     private var isMenuOpen = false
-    private var needsRebuild = false
+    private var dashboardItem: NSMenuItem?
+    private var dashboardHostingView: NSHostingView<MenuView>?
+    private var timeItem: NSMenuItem?
 
     let statusItem: NSStatusItem
 
@@ -611,25 +613,28 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private func configureMenu() {
         menu.delegate = self
         menu.autoenablesItems = false
-        rebuildMenu()
+        buildMenuIfNeeded()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         isMenuOpen = true
-        rebuildMenu()
+        buildMenuIfNeeded()
+        updateTimeItem()
+        // 不在 menuWillOpen 里 removeAllItems + 新建 NSHostingView：macOS 26 首次展开菜单时
+        // 同步重建未完成首帧布局的 NSHostingView 会拿到偏小高度，导致顶部被裁切、底部与「立即刷新」重叠。
+        // 这里复用已挂载的 hosting view 并同步刷新一次测量高度即可。
+        syncDashboardHostingSize()
+        menu.update()
     }
 
     func menuDidClose(_ menu: NSMenu) {
         isMenuOpen = false
-        if needsRebuild {
-            needsRebuild = false
-            rebuildMenu()
-        }
     }
 
-    // MARK: - 菜单重建
+    // MARK: - 菜单构建与尺寸同步
 
-    private func rebuildMenu() {
+    private func buildMenuIfNeeded() {
+        guard dashboardHostingView == nil else { return }
         menu.removeAllItems()
 
         let dashboardItem = NSMenuItem()
@@ -637,22 +642,31 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             coordinator: coordinator,
             onHideKind: { [weak self] kind in
                 self?.coordinator.hide(kind: kind)
-                self?.rebuildMenu()
+                self?.updateTimeItem()
+                self?.syncDashboardHostingSize()
+            },
+            onContentHeightChange: { [weak self] height in
+                DispatchQueue.main.async {
+                    self?.syncDashboardHostingSize(explicitHeight: height)
+                }
             }
         )
         let dashboardView = NSHostingView(rootView: menuView)
-        dashboardView.frame = NSRect(x: 0, y: 0, width: MenuDashboardStyle.width, height: 1)
-        dashboardView.layout()
-        let fittingSize = dashboardView.fittingSize
+        dashboardView.sizingOptions = [.minSize, .intrinsicContentSize]
+        dashboardView.wantsLayer = true
+        dashboardView.clipsToBounds = true
+        dashboardView.layer?.backgroundColor = NSColor.clear.cgColor
+        let initialHeight = Self.measureDashboardHeight(for: dashboardView)
         dashboardView.frame = NSRect(
             x: 0,
             y: 0,
             width: MenuDashboardStyle.width,
-            height: fittingSize.height
+            height: initialHeight
         )
-        dashboardView.wantsLayer = true
-        dashboardView.layer?.backgroundColor = NSColor.clear.cgColor
+        dashboardView.layoutSubtreeIfNeeded()
         dashboardItem.view = dashboardView
+        self.dashboardItem = dashboardItem
+        self.dashboardHostingView = dashboardView
         menu.addItem(dashboardItem)
 
         let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "")
@@ -665,16 +679,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(refreshItem)
 
-        let timeText = "\(coordinator.autoRefreshText)，\(coordinator.lastUpdatedText)"
-        let timeItem = NSMenuItem(title: timeText, action: nil, keyEquivalent: "")
+        let timeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         timeItem.isEnabled = false
-        timeItem.attributedTitle = NSAttributedString(
-            string: timeText,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: NSColor.secondaryLabelColor
-            ]
-        )
+        self.timeItem = timeItem
+        updateTimeItem()
         menu.addItem(timeItem)
 
         // v0.3.0-PM-A-006：偏好设置窗口由 PreferencesWindowController 单例承载
@@ -682,6 +690,55 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(makeMenuItem(title: "偏好设置...", systemSymbolName: "gearshape", action: #selector(openPreferences), keyEquivalent: ","))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(makeMenuItem(title: "退出", systemSymbolName: "xmark.square", action: #selector(quit), keyEquivalent: "q"))
+        menu.update()
+    }
+
+    private func updateTimeItem() {
+        guard let timeItem else { return }
+        let timeText = "\(coordinator.autoRefreshText)，\(coordinator.lastUpdatedText)"
+        timeItem.title = timeText
+        timeItem.attributedTitle = NSAttributedString(
+            string: timeText,
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 11),
+                .foregroundColor: NSColor.secondaryLabelColor
+            ]
+        )
+    }
+
+    /// 测量 `NSHostingView<MenuView>` 当前内容所需高度，避免强制把 frame 压成 height=1 造成首帧错算。
+    static func measureDashboardHeight(for hostingView: NSHostingView<MenuView>) -> CGFloat {
+        hostingView.invalidateIntrinsicContentSize()
+        hostingView.layoutSubtreeIfNeeded()
+        let fittingHeight = hostingView.fittingSize.height
+        let intrinsicHeight = hostingView.intrinsicContentSize.height
+        let measured = max(
+            fittingHeight.isFinite ? fittingHeight : 0,
+            intrinsicHeight.isFinite && intrinsicHeight != NSView.noIntrinsicMetric ? intrinsicHeight : 0
+        )
+        return max(1, ceil(measured))
+    }
+
+    /// 将 `dashboardHostingView` 的高度与当前 `MenuView` 内容同步，并通知 `NSMenu` 重排后续菜单项，
+    /// 解决首次打开或菜单打开期间流式刷新增减行数导致的顶部裁切与底部遮挡「立即刷新」。
+    private func syncDashboardHostingSize(explicitHeight: CGFloat? = nil) {
+        guard let hostingView = dashboardHostingView, let dashboardItem else { return }
+        let targetHeight: CGFloat
+        if let explicitHeight, explicitHeight.isFinite, explicitHeight > 0 {
+            targetHeight = max(1, ceil(explicitHeight))
+        } else {
+            targetHeight = Self.measureDashboardHeight(for: hostingView)
+        }
+        let currentSize = hostingView.frame.size
+        if abs(currentSize.width - MenuDashboardStyle.width) > 0.5
+            || abs(currentSize.height - targetHeight) > 0.5
+        {
+            hostingView.setFrameSize(NSSize(width: MenuDashboardStyle.width, height: targetHeight))
+            hostingView.needsLayout = true
+            hostingView.layoutSubtreeIfNeeded()
+            menu.itemChanged(dashboardItem)
+            menu.update()
+        }
     }
 
     private func makeMenuItem(
@@ -706,48 +763,40 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // MARK: - 订阅 coordinator
 
     private func observeCoordinator() {
+        // 使用 DispatchQueue.main 而非 RunLoop.main（后者默认只在 .default mode 触发，
+        // NSMenu 展开期间处于 .eventTracking mode 会被暂停，导致状态栏图标、更新时间与
+        // 菜单高度同步延迟到关闭菜单后才生效）。
         coordinator.$state
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                // MenuView 通过 @ObservedObject 订阅 coordinator，菜单打开期间 SwiftUI
-                // 会原地重渲染 NSHostingView 内容，不需要 rebuildMenu。
-                // 状态栏图标仍然需要主动刷新。
-                if !(self?.isMenuOpen ?? false) {
-                    self?.rebuildMenu()
-                }
+                self?.updateTimeItem()
+                self?.syncDashboardHostingSize()
                 self?.refreshStatusItemAppearance()
             }
             .store(in: &cancellables)
 
         coordinator.$isRefreshing
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                if !(self?.isMenuOpen ?? false) {
-                    self?.rebuildMenu()
-                }
+                self?.updateTimeItem()
+                self?.syncDashboardHostingSize()
                 self?.refreshStatusItemAppearance()
             }
             .store(in: &cancellables)
 
         coordinator.$needsFullDiskAccess
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                if !(self?.isMenuOpen ?? false) {
-                    self?.rebuildMenu()
-                }
+                self?.syncDashboardHostingSize()
             }
             .store(in: &cancellables)
 
-        // 用户拖拽额度对象或 Provider 区块导致排序偏好变化时：
-        // 1. 立即刷新菜单栏图标（status item）；
-        // 2. 菜单关闭时整体 rebuild（菜单打开期间 SwiftUI 已通过 @ObservedObject 自动响应）。
         NotificationCenter.default.publisher(for: .quotaPreferencesDidChange)
-            .receive(on: RunLoop.main)
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                if !self.isMenuOpen {
-                    self.rebuildMenu()
-                }
+                self.updateTimeItem()
+                self.syncDashboardHostingSize()
                 self.refreshStatusItemAppearance()
             }
             .store(in: &cancellables)
