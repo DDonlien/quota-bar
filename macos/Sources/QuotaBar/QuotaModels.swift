@@ -493,12 +493,34 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// 过滤掉用户在偏好设置里手动隐藏的额度维度。
+    func visibleQuotas(excluding hiddenKeys: Set<String>) -> [QuotaWindow] {
+        guard !hiddenKeys.isEmpty else { return quotas }
+        return quotas.filter { !hiddenKeys.contains($0.stableKey) }
+    }
+
+    /// 按下拉面板一致的订阅组顺序 + 组内自定义顺序排列额度维度（可选排除隐藏项）。
+    func displayOrderedQuotas(
+        subscriptionGroupOrder: [String],
+        quotaItemOrder: [String],
+        excluding hiddenKeys: Set<String> = []
+    ) -> [QuotaWindow] {
+        subscriptionGroups(customOrder: subscriptionGroupOrder, excluding: hiddenKeys).flatMap { group in
+            group.items.sorted { a, b in
+                let ai = quotaItemOrder.firstIndex(of: a.stableKey) ?? Int.max
+                let bi = quotaItemOrder.firstIndex(of: b.stableKey) ?? Int.max
+                if ai != bi { return ai < bi }
+                return (a.periodSeconds ?? .greatestFiniteMagnitude) < (b.periodSeconds ?? .greatestFiniteMagnitude)
+            }
+        }
+    }
+
     /// 根据用户自定义的额度对象顺序，取"排第一的订阅组里剩余比例最低的对象"决定状态灯颜色。
     ///
     /// 多订阅组（如 MiniMax 的 General / Video、Antigravity 的 Gemini / Other）→ 按用户拖拽顺序取
     /// 排第一的订阅组，再取该组最差那条；单一订阅组（Codex / Kimi 整组）→ 取整组最差那条。
     /// 拖拽排序同时影响 dropdown 展示顺序和 bar/灯取值。
-    func statusColor(itemOrder: [String]) -> Color {
+    func statusColor(itemOrder: [String], excluding hiddenKeys: Set<String> = []) -> Color {
         switch availability {
         case .loading:
             // 正在刷新中：灰色"未知"灯，区别于 needsConfiguration（也是灰，但含义不同）。
@@ -509,7 +531,7 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
             // 用 `?? 1.0` 兜底，等于把"不知道剩多少"当成"剩 100%"画绿灯，是错的。
             // 没有真实额度数据时应该是灰色"未知"灯，跟 loading/needsConfiguration
             // 同一套语义，而不是暗示"额度充足"。
-            guard let worst = primarySubscriptionGroupWorstQuota(itemOrder: itemOrder) else {
+            guard let worst = primarySubscriptionGroupWorstQuota(itemOrder: itemOrder, excluding: hiddenKeys) else {
                 return Color(hex: "#8E8E93")
             }
             let worstFraction = worst.remainingFraction
@@ -556,11 +578,14 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
     ///
     /// `customOrder` 是**订阅组 key**顺序，不是 quota stableKey 顺序。组内 item 顺序由调用方
     /// 再使用 `quotaItemOrder` 控制；bar/灯只关心"第一组里的最差 quota"。
-    func subscriptionGroups(customOrder: [String]) -> [(groupKey: String, items: [QuotaWindow])] {
+    func subscriptionGroups(
+        customOrder: [String],
+        excluding hiddenKeys: Set<String> = []
+    ) -> [(groupKey: String, items: [QuotaWindow])] {
         var groups: [String: [QuotaWindow]] = [:]
         var sourceOrder: [String] = []
 
-        for quota in quotas {
+        for quota in visibleQuotas(excluding: hiddenKeys) {
             let key = normalizedSubscriptionGroup(for: quota)
             if groups[key] == nil {
                 sourceOrder.append(key)
@@ -615,8 +640,11 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
     ///
     /// 关键：**尊重用户排序**——用户把 General 拖到 Video 之前时，bar/灯会反映 General 的最差 quota，
     /// 而非"整 provider 最差"。这才是"基于排序取值"的正确语义。
-    func primarySubscriptionGroupWorstQuota(itemOrder: [String]) -> QuotaWindow? {
-        guard let firstGroup = subscriptionGroups(customOrder: itemOrder).first else { return nil }
+    func primarySubscriptionGroupWorstQuota(
+        itemOrder: [String],
+        excluding hiddenKeys: Set<String> = []
+    ) -> QuotaWindow? {
+        guard let firstGroup = subscriptionGroups(customOrder: itemOrder, excluding: hiddenKeys).first else { return nil }
         return firstGroup.items.min { $0.remainingFraction < $1.remainingFraction }
     }
 
@@ -629,8 +657,11 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
     /// 新增）：实心层固定对应最短周期，虚线/纹理层固定对应次短周期。
     /// 没有 `periodSeconds` 的额度排在最后（跟 `ClaudeUsageWindowParser` 等既有排序
     /// 惯例一致）。只有一条额度时 `secondShortest` 为 nil。
-    func primarySubscriptionGroupTopTwoQuotasByPeriod(itemOrder: [String]) -> (shortest: QuotaWindow, secondShortest: QuotaWindow?)? {
-        guard let firstGroup = subscriptionGroups(customOrder: itemOrder).first else { return nil }
+    func primarySubscriptionGroupTopTwoQuotasByPeriod(
+        itemOrder: [String],
+        excluding hiddenKeys: Set<String> = []
+    ) -> (shortest: QuotaWindow, secondShortest: QuotaWindow?)? {
+        guard let firstGroup = subscriptionGroups(customOrder: itemOrder, excluding: hiddenKeys).first else { return nil }
         let sorted = firstGroup.items.sorted {
             ($0.periodSeconds ?? .greatestFiniteMagnitude) < ($1.periodSeconds ?? .greatestFiniteMagnitude)
         }
@@ -768,7 +799,11 @@ struct DashboardState: Equatable, Sendable {
         snapshots.filter { snapshot in
             guard snapshot.availability == .available else { return false }
             let itemOrder = PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind)
-            guard let worst = snapshot.primarySubscriptionGroupWorstQuota(itemOrder: itemOrder) else {
+            let hiddenKeys = PreferencesStore.shared.hiddenQuotaItemKeys(for: snapshot.kind)
+            guard let worst = snapshot.primarySubscriptionGroupWorstQuota(
+                itemOrder: itemOrder,
+                excluding: hiddenKeys
+            ) else {
                 return false
             }
             return worst.remainingFraction > 0

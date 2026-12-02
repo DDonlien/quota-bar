@@ -119,9 +119,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // 开发态包又拿不到（这个会话里反复踩过这个坑），能测的部分就应该测。
     static func makeBarsImage(
         from snapshots: [ProviderSnapshot],
-        backingScale requestedBackingScale: CGFloat? = nil
+        backingScale requestedBackingScale: CGFloat? = nil,
+        hiddenQuotaKeys: (ProviderKind) -> Set<String> = { PreferencesStore.shared.hiddenQuotaItemKeys(for: $0) }
     ) -> NSImage {
-        let snapshots = drawableSnapshots(from: snapshots)
+        let snapshots = drawableSnapshots(from: snapshots, hiddenQuotaKeys: hiddenQuotaKeys)
 
         // 兜底：零订阅 → ? 图标
         if snapshots.isEmpty {
@@ -194,7 +195,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             let solidAlpha: CGFloat = isLoading ? 0.4 : 1.0
             let hatchAlpha: CGFloat = isLoading ? 0.25 : 0.45
 
-            let (primaryFraction, secondaryFraction) = layeredFractions(for: snap)
+            let (primaryFraction, secondaryFraction) = layeredFractions(
+                for: snap,
+                hiddenQuotaKeys: hiddenQuotaKeys(snap.kind)
+            )
             let primaryRect = layout.barRect(
                 at: i,
                 remainingFraction: CGFloat(primaryFraction),
@@ -335,15 +339,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         return ceil(image.size.width)
     }
 
-    static func drawableSnapshots(from snapshots: [ProviderSnapshot]) -> [ProviderSnapshot] {
-        // 显示：available（有 quota）/ loading / subscriptionExpired
-        // 隐藏：needsConfiguration / notSubscribed / notInstalled / fetchFailed
+    static func drawableSnapshots(
+        from snapshots: [ProviderSnapshot],
+        hiddenQuotaKeys: (ProviderKind) -> Set<String> = { PreferencesStore.shared.hiddenQuotaItemKeys(for: $0) }
+    ) -> [ProviderSnapshot] {
+        // 显示：available（存在可见 quota）/ loading / subscriptionExpired
+        // 隐藏：needsConfiguration / notSubscribed / notInstalled / fetchFailed / 全部额度维度已隐藏
         // v0.8.0：subscriptionExpired 仍画 bar（0% 高度，最小占位），让用户看到
         // "我知道这个订阅存在但已过期"——区别于 notInstalled（直接不画）。
         snapshots.filter { snapshot in
             switch snapshot.availability {
             case .available:
-                return !snapshot.quotas.isEmpty
+                return !snapshot.visibleQuotas(excluding: hiddenQuotaKeys(snapshot.kind)).isEmpty
             case .loading, .subscriptionExpired:
                 return true
             case .needsConfiguration, .notSubscribed, .notInstalled, .fetchFailed:
@@ -352,7 +359,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    private static func remainingFraction(for snapshot: ProviderSnapshot, now: Date = Date()) -> Double {
+    private static func remainingFraction(
+        for snapshot: ProviderSnapshot,
+        now: Date = Date(),
+        hiddenQuotaKeys: Set<String>? = nil
+    ) -> Double {
         // loading 和 needsConfiguration 都显示 50% 的 bar（loading 用 dimmed alpha 区分）
         switch snapshot.availability {
         case .loading, .needsConfiguration:
@@ -366,17 +377,22 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         default:
             break
         }
-        guard let quota = statusBarQuota(for: snapshot, now: now) else { return 0 }
+        guard let quota = statusBarQuota(for: snapshot, now: now, hiddenQuotaKeys: hiddenQuotaKeys) else { return 0 }
         return max(0, min(1, quota.remainingFraction))
     }
 
-    private static func statusBarQuota(for snapshot: ProviderSnapshot, now: Date) -> QuotaWindow? {
-        // 取用户排序后第一个**订阅组**（top subscription group）里剩余比例最低的 quota。
+    private static func statusBarQuota(
+        for snapshot: ProviderSnapshot,
+        now: Date,
+        hiddenQuotaKeys: Set<String>? = nil
+    ) -> QuotaWindow? {
+        // 取用户排序后第一个**订阅组**（top subscription group）里剩余比例最低的可见 quota。
         // 多订阅组（MiniMax General/Video、Antigravity Gemini/Other）按用户拖拽顺序取排第一的组；
         // 单一订阅组（Codex/Kimi 整组）取整组最差那条。
         // bar/灯取值只跟"订阅组顺序"绑定，跟 quota 拖拽顺序解耦。
         let groupOrder = PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind)
-        return snapshot.primarySubscriptionGroupWorstQuota(itemOrder: groupOrder)
+        let hidden = hiddenQuotaKeys ?? PreferencesStore.shared.hiddenQuotaItemKeys(for: snapshot.kind)
+        return snapshot.primarySubscriptionGroupWorstQuota(itemOrder: groupOrder, excluding: hidden)
     }
 
     /// 菜单栏图标分层显示（2026-07-09 新增）：每个 bar 最多同时画两层——
@@ -385,7 +401,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     /// 是两套并行逻辑：单层場景（loading/needsConfiguration/subscriptionExpired/
     /// notSubscribed，以及只有一条 quota 的 provider）复用同样的固定值语义，`secondary`
     /// 为 nil，退化成原来的单层画法。
-    static func layeredFractions(for snapshot: ProviderSnapshot, now: Date = Date()) -> (primary: Double, secondary: Double?) {
+    static func layeredFractions(
+        for snapshot: ProviderSnapshot,
+        now: Date = Date(),
+        hiddenQuotaKeys: Set<String>? = nil
+    ) -> (primary: Double, secondary: Double?) {
         switch snapshot.availability {
         case .loading, .needsConfiguration:
             return (0.5, nil)
@@ -395,7 +415,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             break
         }
         let groupOrder = PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind)
-        guard let pair = snapshot.primarySubscriptionGroupTopTwoQuotasByPeriod(itemOrder: groupOrder) else {
+        let hidden = hiddenQuotaKeys ?? PreferencesStore.shared.hiddenQuotaItemKeys(for: snapshot.kind)
+        guard let pair = snapshot.primarySubscriptionGroupTopTwoQuotasByPeriod(
+            itemOrder: groupOrder,
+            excluding: hidden
+        ) else {
             return (0, nil)
         }
         let primary = max(0, min(1, pair.shortest.remainingFraction))

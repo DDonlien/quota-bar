@@ -9,18 +9,27 @@ import SwiftUI
 /// 静态声明），本视图不触发任何额外的额度请求。
 struct ProviderChannelStatusList: View {
     let kind: ProviderKind
+    var showsBackground: Bool = true
 
     @State private var channels: [ProviderPipelines.ProviderChannelDescriptor] = []
     @State private var recordsById: [String: ProviderSourceRecord] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            Text("获取渠道")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, 9)
+                .padding(.bottom, 4)
+
             if channels.isEmpty {
                 Text("该 Provider 未声明任何额度获取渠道。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+                    .padding(.top, 2)
+                    .padding(.bottom, 9)
             } else {
                 ForEach(Array(channels.enumerated()), id: \.element.id) { index, channel in
                     if index > 0 { SettingsDivider() }
@@ -28,7 +37,7 @@ struct ProviderChannelStatusList: View {
                 }
             }
         }
-        .background(Color.primary.opacity(0.03))
+        .background(showsBackground ? Color.primary.opacity(0.03) : Color.clear)
         .onAppear { reload() }
         .onReceive(NotificationCenter.default.publisher(for: .providerSourceIndexDidChange)) { _ in
             reload()

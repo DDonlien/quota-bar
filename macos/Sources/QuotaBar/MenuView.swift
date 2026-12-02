@@ -363,10 +363,18 @@ private struct PlanSection: View {
     let isLoading: Bool
     let onHideKind: ((ProviderKind) -> Void)?
 
-    /// 该 provider 的订阅组（按用户订阅组排序）及其 quota list。
+    private var hiddenQuotaKeys: Set<String> {
+        PreferencesStore.shared.hiddenQuotaItemKeys(for: snapshot.kind)
+    }
+
+    private var visibleQuotas: [QuotaWindow] {
+        snapshot.visibleQuotas(excluding: hiddenQuotaKeys)
+    }
+
+    /// 该 provider 的订阅组（按用户订阅组排序，并排除用户手动隐藏的额度维度）及其 quota list。
     private var subscriptionGroups: [(groupKey: String, items: [QuotaWindow])] {
         let groupOrder = PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind)
-        return snapshot.subscriptionGroups(customOrder: groupOrder)
+        return snapshot.subscriptionGroups(customOrder: groupOrder, excluding: hiddenQuotaKeys)
     }
 
     private var hasMultipleSubscriptionGroups: Bool {
@@ -391,6 +399,10 @@ private struct PlanSection: View {
                     // 非授权流程只拿到了 provider 存在的信号（如 tier-only CLI 兜底层），
                     // 额度本身还没有——额度栏自己请求授权，不依赖 header 那边的按钮。
                     QuotaAuthPromptRow(kind: snapshot.kind, fetchedAt: snapshot.fetchedAt)
+                } else if visibleQuotas.isEmpty {
+                    // 检测到了额度，但用户把全部维度都在「偏好设置 → 模型」中隐藏了：
+                    // 不走缺失授权提示，直接给出清晰的可恢复说明。
+                    StatusRow(text: "已隐藏全部额度维度（可在偏好设置「模型」中恢复）")
                 } else if hasMultipleSubscriptionGroups {
                     // 多订阅组 provider：子组作为拖拽边界存在，但不渲染额外标签行。
                     // 状态灯仍只在 provider header 上显示，组内多条 quota 作为整组移动。
@@ -857,7 +869,10 @@ private struct PlanHeader: View {
     var body: some View {
         HStack(spacing: 0) {
             Circle()
-                .fill(snapshot.statusColor(itemOrder: PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind)))
+                .fill(snapshot.statusColor(
+                    itemOrder: PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind),
+                    excluding: PreferencesStore.shared.hiddenQuotaItemKeys(for: snapshot.kind)
+                ))
                 .frame(width: MenuDashboardStyle.statusDotSize, height: MenuDashboardStyle.statusDotSize)
                 .frame(width: MenuDashboardStyle.leadingGlyphColumn, alignment: .center)
 

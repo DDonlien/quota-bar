@@ -18,7 +18,7 @@ struct ModelsSettingsView: View {
     // 这里改用真正在跑的 `.zcode`，跟 dropdown 显示的是同一个 kind。
     private let visibleProviders: [ProviderKind] = [.codex, .minimax, .kimi, .claude, .antigravity, .zcode, .opencode]
 
-    /// 哪些 provider 行展开了渠道状态列表（`ProviderChannelStatusView`）——
+    /// 哪些 provider 行展开了详情抽屉（`ProviderQuotaDimensionsList` + `ProviderChannelStatusList`）——
     /// 纯 UI 展开态，不持久化，每次打开 Preferences 默认全部收起。
     @State private var expandedProviders: Set<ProviderKind> = []
 
@@ -100,7 +100,12 @@ struct ModelsSettingsView: View {
                     providerRow(kind)
                     if expandedProviders.contains(kind) {
                         SettingsDivider()
-                        ProviderChannelStatusList(kind: kind)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ProviderQuotaDimensionsList(kind: kind)
+                            SettingsDivider()
+                            ProviderChannelStatusList(kind: kind, showsBackground: false)
+                        }
+                        .background(Color.primary.opacity(0.03))
                     }
                 }
             }
@@ -139,7 +144,7 @@ struct ModelsSettingsView: View {
                             .rotationEffect(.degrees(expandedProviders.contains(kind) ? 90 : 0))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("查看渠道获取状态")
+                    .accessibilityLabel("查看额度维度与渠道状态")
 
                     Toggle("", isOn: bindingEnabled(kind))
                         .labelsHidden()

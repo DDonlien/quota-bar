@@ -35,6 +35,11 @@ struct QuotaPreferences: Codable, Equatable, Sendable {
     /// 单订阅组 provider（Codex/Kimi）只有一个组，排序无视觉差异但语义保留。
     var subscriptionGroupOrder: [String: [String]]
 
+    /// 每个 Provider 下用户手动隐藏的额度维度。
+    /// Key 为 `ProviderKind.rawValue`，Value 为被隐藏额度对象的 `QuotaWindow.stableKey` 列表。
+    /// 隐藏后仅在下拉面板与菜单栏中过滤，不影响后台检测；用户可在「偏好设置 → 模型」展开该 Provider 恢复显示。
+    var hiddenQuotaItems: [String: [String]]
+
     /// 自动刷新间隔（秒）。默认 5 分钟。
     var refreshIntervalSeconds: TimeInterval
 
@@ -82,6 +87,7 @@ struct QuotaPreferences: Codable, Equatable, Sendable {
         providerOrder: [String] = [],
         quotaItemOrder: [String: [String]] = [:],
         subscriptionGroupOrder: [String: [String]] = [:],
+        hiddenQuotaItems: [String: [String]] = [:],
         refreshIntervalSeconds: TimeInterval = 5 * 60,
         language: LanguagePreference = .chinese,
         iconMode: IconModePreference = .combined,
@@ -99,6 +105,7 @@ struct QuotaPreferences: Codable, Equatable, Sendable {
         self.providerOrder = providerOrder
         self.quotaItemOrder = quotaItemOrder
         self.subscriptionGroupOrder = subscriptionGroupOrder
+        self.hiddenQuotaItems = hiddenQuotaItems
         self.refreshIntervalSeconds = refreshIntervalSeconds
         self.language = language
         self.iconMode = iconMode
@@ -118,6 +125,7 @@ struct QuotaPreferences: Codable, Equatable, Sendable {
         case providerOrder
         case quotaItemOrder
         case subscriptionGroupOrder
+        case hiddenQuotaItems
         case refreshIntervalSeconds
         case language
         case iconMode
@@ -139,6 +147,7 @@ struct QuotaPreferences: Codable, Equatable, Sendable {
             providerOrder: try container.decodeIfPresent([String].self, forKey: .providerOrder) ?? [],
             quotaItemOrder: try container.decodeIfPresent([String: [String]].self, forKey: .quotaItemOrder) ?? [:],
             subscriptionGroupOrder: try container.decodeIfPresent([String: [String]].self, forKey: .subscriptionGroupOrder) ?? [:],
+            hiddenQuotaItems: try container.decodeIfPresent([String: [String]].self, forKey: .hiddenQuotaItems) ?? [:],
             refreshIntervalSeconds: try container.decodeIfPresent(TimeInterval.self, forKey: .refreshIntervalSeconds) ?? 5 * 60,
             language: try container.decodeIfPresent(LanguagePreference.self, forKey: .language) ?? .chinese,
             iconMode: try container.decodeIfPresent(IconModePreference.self, forKey: .iconMode) ?? .combined,
@@ -552,6 +561,40 @@ final class PreferencesStore {
     /// 设置某个 Provider 下**订阅组**的自定义显示顺序。
     func setSubscriptionGroupOrder(_ order: [String], for kind: ProviderKind) {
         preferences.subscriptionGroupOrder[kind.rawValue] = order
+        _ = try? persist()
+    }
+
+    /// 获取某个 Provider 下用户在下拉面板中隐藏的额度维度 `stableKey` 集合。
+    func hiddenQuotaItemKeys(for kind: ProviderKind) -> Set<String> {
+        Set(preferences.hiddenQuotaItems[kind.rawValue] ?? [])
+    }
+
+    /// 某条额度维度当前是否被用户隐藏。
+    func isQuotaItemHidden(_ stableKey: String, for kind: ProviderKind) -> Bool {
+        hiddenQuotaItemKeys(for: kind).contains(stableKey)
+    }
+
+    /// 设置某条额度维度是否在下拉面板中隐藏。
+    func setQuotaItemHidden(_ hidden: Bool, key stableKey: String, for kind: ProviderKind) {
+        var list = preferences.hiddenQuotaItems[kind.rawValue] ?? []
+        if hidden {
+            guard !list.contains(stableKey) else { return }
+            list.append(stableKey)
+        } else {
+            guard list.contains(stableKey) else { return }
+            list.removeAll { $0 == stableKey }
+        }
+        if list.isEmpty {
+            preferences.hiddenQuotaItems.removeValue(forKey: kind.rawValue)
+        } else {
+            preferences.hiddenQuotaItems[kind.rawValue] = list
+        }
+        _ = try? persist()
+    }
+
+    /// 恢复某个 Provider 下全部已隐藏的额度维度。
+    func resetHiddenQuotaItems(for kind: ProviderKind) {
+        guard preferences.hiddenQuotaItems.removeValue(forKey: kind.rawValue) != nil else { return }
         _ = try? persist()
     }
 

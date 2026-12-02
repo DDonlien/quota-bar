@@ -200,6 +200,10 @@ extension Notification.Name {
     /// 成功或失败）。Preferences「模型」页的渠道状态展开区订阅它才能在停留在该页面时
     /// 也实时刷新，不用切一次 tab 才看到新状态。
     static let providerSourceIndexDidChange = Notification.Name("com.quotabar.providerSourceIndexDidChange")
+
+    /// `ProviderSnapshotCacheStore` 写入或移除缓存快照时发布，供 Preferences「模型」页的
+    /// 额度维度展开区实时同步最新检测到的额度与剩余比例。
+    static let providerSnapshotCacheDidChange = Notification.Name("com.quotabar.providerSnapshotCacheDidChange")
 }
 
 @MainActor
@@ -431,6 +435,7 @@ final class ProviderSnapshotCacheStore {
         } catch {
             NSLog("QuotaBar: failed to save provider snapshot cache: \(error)")
         }
+        NotificationCenter.default.post(name: .providerSnapshotCacheDidChange, object: nil)
     }
 
     private static func isDeprecatedCacheRecord(_ record: ProviderSnapshotRecord) -> Bool {
