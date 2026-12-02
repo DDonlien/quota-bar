@@ -1,6 +1,9 @@
 import {
   callCreem,
+  complimentaryClientPayload,
+  complimentaryInstanceId,
   errorResponse,
+  isComplimentaryKey,
   isPlausibleKey,
   isPlausibleShortText,
   json,
@@ -9,7 +12,8 @@ import {
 } from "./_lib/creem.mjs";
 
 // 激活入口：macOS App 的「偏好设置 → 激活」把用户输入的 license key 发到这里，
-// 由服务端带着 CREEM_API_KEY 去调 Creem，把这台设备注册成一个 instance。
+// 若命中服务端 COMPLIMENTARY_LICENSE_KEYS（作者自用/赠与白名单）直接返回永久有效；
+// 否则由服务端带着 CREEM_API_KEY 去调 Creem，把这台设备注册成一个 instance。
 // 客户端拿到 instanceId 后存本地，之后复验都带着它（见 api/validate.mjs）。
 export async function POST(request) {
   const body = await readJsonBody(request);
@@ -21,6 +25,10 @@ export async function POST(request) {
   }
   if (!isPlausibleShortText(body.instanceName)) {
     return json({ ok: false, error: "设备名称不正确" }, 400);
+  }
+
+  if (isComplimentaryKey(body.key)) {
+    return json(complimentaryClientPayload(complimentaryInstanceId(body.instanceName)));
   }
 
   let upstream;

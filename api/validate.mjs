@@ -1,6 +1,8 @@
 import {
   callCreem,
+  complimentaryClientPayload,
   errorResponse,
+  isComplimentaryKey,
   isPlausibleKey,
   isPlausibleShortText,
   json,
@@ -9,8 +11,8 @@ import {
 } from "./_lib/creem.mjs";
 
 // 复验入口：App 每 24 小时最多问一次"这个授权还有效吗"。
-// 客户端对失败是 fail-open 的（连不上不吊销本地授权，见 LicenseManager 的说明），
-// 所以这里不需要为可用性做额外兜底，如实转达 Creem 的判断即可。
+// 命中服务端 COMPLIMENTARY_LICENSE_KEYS 白名单时直接返回 active；否则如实转达 Creem 的判断。
+// 客户端对失败是 fail-open 的（连不上不吊销本地授权，见 LicenseManager 的说明）。
 export async function POST(request) {
   const body = await readJsonBody(request);
   if (!body) {
@@ -21,6 +23,10 @@ export async function POST(request) {
   }
   if (!isPlausibleShortText(body.instanceId)) {
     return json({ ok: false, error: "设备标识不正确" }, 400);
+  }
+
+  if (isComplimentaryKey(body.key)) {
+    return json(complimentaryClientPayload(body.instanceId));
   }
 
   let upstream;

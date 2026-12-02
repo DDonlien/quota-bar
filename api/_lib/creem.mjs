@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+
 // Creem license API 的共享封装：给 api/activate.mjs 和 api/validate.mjs 复用。
 // 文件名前缀 `_` 让 Vercel 零配置 /api 路由跳过它，不会被当成独立 endpoint。
 //
@@ -6,6 +8,56 @@
 // 由这里带着密钥去调 Creem。
 
 const CREEM_BASE_URL = process.env.CREEM_API_BASE_URL || "https://api.creem.io/v1";
+
+function sha256Buffer(text) {
+  return createHash("sha256").update(text, "utf8").digest();
+}
+
+/**
+ * 判断传入的 key 是否命中 Vercel 服务端环境变量 `COMPLIMENTARY_LICENSE_KEYS`
+ * 中的自用/赠与白名单（支持逗号或换行分隔多把密钥）。
+ *
+ * 仅在服务端比对（不进 Git / 不进客户端）；对双方做定长 SHA-256 后使用
+ * `timingSafeEqual`，同时避免时序泄漏与长度泄漏；忽略空串或短于 8 位的无效条目。
+ */
+export function isComplimentaryKey(key, rawList = process.env.COMPLIMENTARY_LICENSE_KEYS) {
+  if (!isPlausibleKey(key) || typeof rawList !== "string" || !rawList.trim()) {
+    return false;
+  }
+  const candidates = rawList
+    .split(/[,\r\n]+/)
+    .map((item) => item.trim())
+    .filter((item) => isPlausibleKey(item));
+  if (candidates.length === 0) {
+    return false;
+  }
+  const inputHash = sha256Buffer(key);
+  let matched = false;
+  for (const candidate of candidates) {
+    if (timingSafeEqual(inputHash, sha256Buffer(candidate))) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+/** 为自用/赠与密钥生成稳定的设备实例 ID（基于设备名哈希，不含密钥本身）。 */
+export function complimentaryInstanceId(instanceName) {
+  const digest = createHash("sha256").update(String(instanceName), "utf8").digest("hex").slice(0, 16);
+  return `complimentary-${digest}`;
+}
+
+/** 构造与 Creem 激活/复验完全一致的客户端响应结构。 */
+export function complimentaryClientPayload(instanceId) {
+  return {
+    ok: true,
+    status: "active",
+    instanceId,
+    expiresAt: null,
+    activation: 1,
+    activationLimit: null,
+  };
+}
 
 /** 统一的 JSON 响应，避免每个 endpoint 各写一份 header。 */
 export function json(body, status = 200) {
