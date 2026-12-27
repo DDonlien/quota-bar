@@ -174,4 +174,34 @@ struct StatusBarLayeredBarsTests {
         }
         #expect(centerAlphas.allSatisfy { $0 > 0.9 })
     }
+
+    @Test("菜单栏 bars 图标启用模板模式以适配浅色与深色背景，且多订阅宽度不被截断")
+    func barsImageIsTemplateAndPreservesWidth() {
+        let snapshots = [
+            ProviderKind.codex,
+            .claude,
+            .kimi,
+            .minimax,
+            .opencode,
+        ].map { kind in
+            ProviderSnapshot(
+                kind: kind,
+                availability: .available,
+                quotas: [window(period: 5 * 3600, remaining: 0.6)],
+                monthlyPrice: nil,
+                fetchedAt: Date()
+            )
+        }
+
+        let barsImage = StatusBarController.makeBarsImage(from: snapshots, backingScale: 2)
+        #expect(barsImage.isTemplate, "bars 图标应启用 isTemplate 让系统自动适配浅色/深色菜单栏")
+        #expect(
+            StatusBarController.statusItemLength(for: barsImage, isFallback: false) == ceil(barsImage.size.width),
+            "多订阅模板图标应按实际宽度设置 statusItem.length，而非退回 squareLength"
+        )
+
+        let fallbackImage = StatusBarController.makeBarsImage(from: [], backingScale: 2)
+        #expect(fallbackImage.isTemplate)
+        #expect(StatusBarController.statusItemLength(for: fallbackImage, isFallback: true) == NSStatusItem.squareLength)
+    }
 }

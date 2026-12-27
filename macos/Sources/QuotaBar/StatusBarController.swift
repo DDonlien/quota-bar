@@ -77,7 +77,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let image = Self.makeBarsImage(from: available)
         button.image = image
         button.title = ""
-        statusItem.length = Self.statusItemLength(for: image)
+        statusItem.length = Self.statusItemLength(for: image, isFallback: available.isEmpty)
 
         // tooltip：每个订阅的剩余%（loading 的 provider 显示「刷新中」而不是 50%）
         if available.isEmpty {
@@ -166,7 +166,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
         let image = NSImage(size: layout.imageSize)
         image.addRepresentation(bitmap)
-        image.isTemplate = false
+        // 使用模板图像：AppKit 根据菜单栏当前浅色/深色背景及高亮态自动着色，
+        // 只保留像素 alpha 通道来区分实心、边框、斜线与虚线层次，避免浅色菜单栏下白字白底不可见。
+        image.isTemplate = true
 
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = drawingContext
@@ -178,7 +180,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             xRadius: layout.borderRadius,
             yRadius: layout.borderRadius
         )
-        NSColor(white: 1.0, alpha: 0.5).setStroke()
+        NSColor(white: 0.0, alpha: 0.5).setStroke()
         borderPath.lineWidth = layout.borderWidth
         borderPath.stroke()
 
@@ -208,7 +210,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             guard let secondaryFraction else {
                 guard primaryRect.height > 0 else { continue }
                 let path = layout.barPath(at: i, rect: primaryRect)
-                NSColor(white: 1.0, alpha: solidAlpha).setFill()
+                NSColor(white: 0.0, alpha: solidAlpha).setFill()
                 path.fill()
                 continue
             }
@@ -226,23 +228,23 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
             if secondaryRect.height >= primaryRect.height {
                 // 次短周期剩余更多（更常见情况）：它更高，先画成底层背景——这时纹理层
-                // 底下还是透明画布，用普通半透明白色斜线就能跟深色菜单栏背景形成对比；
+                // 底下还是透明画布，用半透明模板斜线就能跟菜单栏背景形成对比；
                 // 最短周期（实心）更矮，叠在它前面。
                 if canResolveHatch, let hatchedPath {
                     fillHatched(hatchedPath, alpha: hatchAlpha, erasing: false)
                 }
                 if let solidPath {
-                    NSColor(white: 1.0, alpha: solidAlpha).setFill()
+                    NSColor(white: 0.0, alpha: solidAlpha).setFill()
                     solidPath.fill()
                 }
             } else {
                 // 次短周期剩余更少（比如周额度快用完了，但当前 5 小时窗口刚重置）：
                 // 实心层更高，先画成底；纹理层更矮，叠在前面——这时纹理层底下已经是
-                // 不透明的实心白色，半透明白色斜线在纯白底上完全看不出来，改用
+                // 不透明的实心层，普通半透明斜线叠在上面没有对比度，改用
                 // `.destinationOut` 直接在实心层上"擦"出斜线镂空，让菜单栏背景从
                 // 缝隙里透出来，不管底下是透明画布还是已经填满的实心层都看得清。
                 if let solidPath {
-                    NSColor(white: 1.0, alpha: solidAlpha).setFill()
+                    NSColor(white: 0.0, alpha: solidAlpha).setFill()
                     solidPath.fill()
                 }
                 if canResolveHatch, let hatchedPath {
@@ -284,7 +286,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             NSGraphicsContext.current?.compositingOperation = .destinationOut
             NSColor(white: 0, alpha: alpha).setStroke()
         } else {
-            NSColor(white: 1.0, alpha: alpha).setStroke()
+            NSColor(white: 0.0, alpha: alpha).setStroke()
         }
         var x = bounds.minX - bounds.height
         while x < bounds.maxX {
@@ -325,15 +327,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             NSGraphicsContext.current?.compositingOperation = .destinationOut
             NSColor(white: 0, alpha: 0.9).setStroke()
         } else {
-            NSColor(white: 1, alpha: 0.9).setStroke()
+            NSColor(white: 0.0, alpha: 0.9).setStroke()
         }
         boundary.stroke()
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    private static func statusItemLength(for image: NSImage) -> CGFloat {
-        // image 宽度就是可见 bar 组宽度；status item 不再额外加宽。
-        if image.isTemplate {
+    static func statusItemLength(for image: NSImage, isFallback: Bool) -> CGFloat {
+        // 零订阅回退图标保持 squareLength；bar 图标按实际 image 宽度设置，不依赖 isTemplate 区分。
+        if isFallback {
             return NSStatusItem.squareLength
         }
         return ceil(image.size.width)
