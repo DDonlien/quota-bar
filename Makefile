@@ -1,4 +1,4 @@
-.PHONY: help build run test app site web clean deploy link all
+.PHONY: help build run test app release release-dry-run site web clean deploy link all
 
 # Quota Bar —— 统一开发入口
 # 跟 AGENTS.md / README 的命令一致；CI workflow 也走相同的脚本。
@@ -8,7 +8,9 @@ help:
 	@echo "  make build  - swift build (debug)"
 	@echo "  make run    - swift run (启动菜单栏 app)"
 	@echo "  make test   - swift test (单元测试)"
-	@echo "  make app    - 打包 .app (build/<timestamp>/Quota Bar.app)"
+	@echo "  make app             - 打包 .app (_builds/<timestamp>/Quota Bar.app)"
+	@echo "  make release         - 本机打包 .dmg 并发布到 Vercel Blob + GitHub Release"
+	@echo "  make release-dry-run - 仅本机打包 .dmg 并预览发布步骤（不上传）"
 	@echo "  make site   - 构建 site 子项目 (Astro 站点)"
 	@echo "  make link   - 把 site/ 链接到 Vercel 项目（首次部署前跑一次）"
 	@echo "  make deploy - 用 Vercel CLI 部署 site 子项目到生产环境"
@@ -26,6 +28,12 @@ test:
 
 app:
 	cd macos && ./scripts/build-app.sh
+
+release:
+	./scripts/release-local.sh
+
+release-dry-run:
+	./scripts/release-local.sh --dry-run
 
 site:
 	cd site && npm ci && npm run build

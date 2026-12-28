@@ -1,10 +1,8 @@
 name: Release
 
+# 2026-12-28：日常发版切换为本机打包上传（`make release` / `scripts/release-local.sh`），
+# 这里保留 `workflow_dispatch` 作为远端兜底，不再在每次 push/PR 时自动消耗 macOS runner。
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch: {}
 
 permissions:
