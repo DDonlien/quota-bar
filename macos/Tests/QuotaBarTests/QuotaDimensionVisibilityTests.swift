@@ -141,7 +141,7 @@ struct QuotaDimensionVisibilityTests {
         #expect(snapshot.visibleQuotas(excluding: allHidden).isEmpty)
         #expect(snapshot.subscriptionGroups(customOrder: [], excluding: allHidden).isEmpty)
         #expect(snapshot.primarySubscriptionGroupWorstQuota(itemOrder: [], excluding: allHidden) == nil)
-        #expect(snapshot.statusColor(itemOrder: [], excluding: allHidden) == Color(hex: "#8E8E93"))
+        #expect(snapshot.statusColor(itemOrder: [], excluding: allHidden) == Color.secondary)
     }
 
     @Test("displayOrderedQuotas 按订阅组顺序与周期升序排列，便于设置页与下拉面板对齐")

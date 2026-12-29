@@ -11,6 +11,56 @@ struct StatusBarLayeredBarsTests {
         QuotaWindow(title: "", remainingFraction: remaining, refreshDescription: "", periodSeconds: period)
     }
 
+    @Test("非零额度最少一个物理像素，零值保持空白")
+    func minimumPixel() {
+        let layout = StatusBarController.BarsImageLayout(count: 3)
+        for scale: CGFloat in [1, 2] {
+            #expect(layout.barRect(at: 0, remainingFraction: 0.001, backingScale: scale).height == 1 / scale)
+            #expect(layout.barRect(at: 0, remainingFraction: 0, backingScale: scale).height == 0)
+        }
+        #expect(window(period: 3600, remaining: 0.001).remainingText == "<1%")
+        #expect(window(period: 3600, remaining: 0).remainingText == "0%")
+    }
+
+    @Test("悬停按实心、纹理、其他周期列出额度，隐藏项不泄露")
+    func tooltipByPeriod() {
+        let monthly = window(period: 30 * 86400, remaining: 0.15)
+        let weekly = window(period: 7 * 86400, remaining: 0.60)
+        let hourly = window(period: 5 * 3600, remaining: 0.80)
+        let snap = ProviderSnapshot(kind: .codex, availability: .available, quotas: [monthly, weekly, hourly],
+                                    monthlyPrice: nil, fetchedAt: Date())
+        let lines = StatusBarController.quotaSummary(snap, hidden: [], order: []).components(separatedBy: "\n")
+        #expect(lines == ["Codex", "实心 · \(hourly.displayTitle) 剩余 80%",
+                          "纹理 · \(weekly.displayTitle) 剩余 60%", "\(monthly.displayTitle) 剩余 15%"])
+        let filtered = StatusBarController.quotaSummary(snap, hidden: [hourly.stableKey], order: [])
+        #expect(!filtered.contains("80%"))
+        #expect(filtered.contains("实心 · \(weekly.displayTitle) 剩余 60%"))
+    }
+
+    @Test("固定订阅只影响图标，移到最前保留其他订阅及历史排序")
+    func pinsAndOrder() {
+        let snapshots = [ProviderKind.codex, .claude].map {
+            ProviderSnapshot(kind: $0, availability: .loading, quotas: [], monthlyPrice: nil, fetchedAt: Date())
+        }
+        #expect(StatusBarController.selectedBars(snapshots, pinned: []).count == 2)
+        #expect(StatusBarController.selectedBars(snapshots, pinned: ["claude"]).map(\.kind) == [.claude])
+        #expect(StatusBarController.selectedBars(snapshots, pinned: ["kimi"]).isEmpty)
+        #expect(StatusBarController.promote("b", visible: ["a","b","c"], saved: ["a","d","b"]) == ["b","a","c","d"])
+    }
+
+    @Test("过期的叉号与额度用尽的空框不同")
+    func expiredIcon() throws {
+        let expired = ProviderSnapshot(kind: .codex, availability: .subscriptionExpired(plan: nil, expiredAt: nil),
+                                       quotas: [], monthlyPrice: nil, fetchedAt: Date())
+        let empty = ProviderSnapshot(kind: .codex, availability: .available, quotas: [window(period: 3600, remaining: 0)],
+                                     monthlyPrice: nil, fetchedAt: Date())
+        for scale: CGFloat in [1, 2] {
+            let a = try #require(StatusBarController.makeBarsImage(from: [expired], backingScale: scale).tiffRepresentation)
+            let b = try #require(StatusBarController.makeBarsImage(from: [empty], backingScale: scale).tiffRepresentation)
+            #expect(a != b)
+        }
+    }
+
     // MARK: - 选层逻辑（QuotaModels）
 
     @Test("按周期长短选出最短 + 次短两条额度，不受剩余比例影响")

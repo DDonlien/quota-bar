@@ -17,6 +17,8 @@ import SwiftUI
 final class PreferencesWindowController: NSWindowController {
     static let shared = PreferencesWindowController()
 
+    private let navigation = SettingsNavigation()
+
     private init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 820, height: 580),
@@ -24,7 +26,7 @@ final class PreferencesWindowController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        window.title = "偏好设置"
+        window.title = "设置"
         // 视觉对齐 macOS 26 系统设置「软件更新」页：
         // - titlebar 透明 + fullSizeContentView：traffic light 浮在 sidebar 顶部
         // - titleVisibility .hidden：把 title 让给 SwiftUI NavigationSplitView
@@ -34,7 +36,7 @@ final class PreferencesWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.backgroundColor = .windowBackgroundColor
-        window.contentViewController = NSHostingController(rootView: PreferencesScene())
+        window.contentViewController = NSHostingController(rootView: PreferencesScene(navigation: navigation))
         window.isReleasedWhenClosed = false
         window.center()
         window.identifier = NSUserInterfaceItemIdentifier("QuotaBarPreferencesWindow")
@@ -48,6 +50,11 @@ final class PreferencesWindowController: NSWindowController {
     }
 
     /// 显示偏好窗口。如已显示则聚焦到前台；如已关闭则重新 makeKey。
+    func showModels() {
+        navigation.selection = .models
+        show()
+    }
+
     func show() {
         NSApp.activate(ignoringOtherApps: true)
         guard let window = window else { return }

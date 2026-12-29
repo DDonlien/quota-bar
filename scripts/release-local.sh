@@ -52,6 +52,11 @@ if [ -z "${BLOB_READ_WRITE_TOKEN:-}" ] && [ -f "$REPO_ROOT/.env.release.local" ]
   set +a
 fi
 
+# Node.js 24+ 内置 fetch 默认忽略 HTTP(S)_PROXY，配了代理时自动开启
+if [ -n "${HTTPS_PROXY:-}${HTTP_PROXY:-}" ] && [ -z "${NODE_USE_ENV_PROXY:-}" ]; then
+  export NODE_USE_ENV_PROXY=1
+fi
+
 # 1. 检查版本号与 Git 状态
 VERSION_FILE="$REPO_ROOT/VERSION"
 if [ ! -f "$VERSION_FILE" ]; then

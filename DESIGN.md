@@ -19,11 +19,13 @@
 - 次级文本：使用系统 `secondary`。
 - 分隔线：系统主文本约 12% 透明度。
 - 进度条背景：系统主文本约 8% 透明度。
-- 进度条前景：系统蓝 `#0A7CFF`。
-- 状态点：
-  - Codex：绿色 `#35C85A`
-  - MiniMax：红色 `#FF453A`
-  - Kimi：橙色 `#FF9F0A`
+- 进度条前景：系统蓝。
+- 状态点按首组最低剩余额度显示系统绿、橙、红，未知状态使用次级色。缓存数据在标题行单独标明。
+
+## 应用图标
+
+- `macos/Resources/QuotaBar.icon` 包含圆角框和三根额度柱两个矢量图层。系统生成圆角与光照，背景不加点阵或手工辉光。
+- 默认显示全部订阅。在「显示与排序」中可多选固定订阅，只影响菜单栏图标。停用订阅会停止刷新，可在同一子菜单恢复。
 
 ## 字体
 
@@ -31,38 +33,35 @@
 - 原生菜单操作项：使用 `NSMenuItem` 默认字体、快捷键和高亮样式。
 - 顶部标题：13 pt，medium。
 - 顶部金额与计数：13 pt，regular，次级灰。
-- 服务名称：白色（在菜单栏深色背景下保持清晰）。
-- 订阅金额：13 pt，regular，次级灰。
+- 服务名称：13 pt medium，系统主文字色。档位使用 12 pt 次级文字。
+- 订阅金额：12 pt，regular，次级灰。
 - 计划头部订阅日期：11 pt，regular，次级灰，等宽数字；在订阅金额左侧，gap 6 pt。优先表达来源明确提供的「下次续费时间」；只提供最后有效日的 provider 保留该来源语义。Hover 显示精确时间与对应语义（`yyyy-MM-dd HH:mm:ss zzz` 本地时区，例如 `2026-06-25 22:00:00 GMT+8`），避免 `yyyy/M/d` 看不到时分的歧义；已过去的历史周期日期不得伪装成当前续费日。
-- 额度标签：11 pt，medium。
-- 刷新时间与百分比：11 pt，regular，次级灰。
+- 额度标签：12 pt，regular，长名称最多两行。
+- 倒计时 11 pt，次级灰。剩余百分比 13 pt medium，主文字色，均使用等宽数字。
 
 ## 间距与布局
 
-- 菜单内容宽度：custom dashboard 约 292 pt，原生菜单根据最宽内容自动确定整体宽度。
-- 菜单内容高度：custom dashboard 约 300 pt，下方操作项由 `NSMenu` 默认行高决定；顶部需保留足够空间避免 `NSMenuItem.view` 裁切文字。
+- 菜单内容宽度：custom dashboard 340 pt，原生菜单根据最宽内容自动确定整体宽度。
+- 菜单内容高度：custom dashboard 按内容实测，下方操作项由 `NSMenu` 默认行高决定；顶部需保留足够空间避免 `NSMenuItem.view` 裁切文字。
 - 菜单栏 status item 不使用固定 80 pt 宽度；长度随当前多 bar image 宽度增加，最小保持系统方形点击区域。
-- 菜单栏多 bar 图标中，每个可用订阅对应 1 个垂直填充 bar；外框保留细白色圆角边框，不绘制额外蓝色胶囊底。实心层固定表示最短周期额度，次级层固定表示次短周期额度，并在真实比例高度绘制清晰的横向虚线边界。高度按剩余比例映射并对齐到最近物理像素，不把 7% 人为抬高到 10%；0% 保持空值语义。相邻 bar 紧贴排列（gap 1pt），每个 bar 自身带 2pt 圆角。bar 颜色使用白色（与服务名称白色对应，菜单栏图标整体保持统一简洁）。
-- dropdown 额度进度条表达剩余额度健康状态：剩余比例 `<= 30%` 使用橙色，`> 30%` 使用系统蓝 `#0A7CFF`；不要用 provider brand color 表达进度条健康状态。
+- 菜单栏多 bar 图标中，每个可用订阅对应 1 个垂直填充 bar；外框保留细圆角边框，不绘制额外蓝色胶囊底。实心层固定表示最短周期额度，次级层固定表示次短周期额度，并在真实比例高度绘制清晰的横向虚线边界。高度按剩余比例映射并对齐到最近物理像素，不把 7% 人为抬高到 10%；0% 保持空值语义。相邻 bar 紧贴排列（gap 1pt），每个 bar 自身带 2pt 圆角。使用系统模板图着色。非零额度至少显示一个物理像素，过期画叉。悬停列出周期与剩余比例。
+- dropdown 额度进度条表达剩余额度健康状态：剩余比例 `<= 30%` 使用橙色，`> 30%` 使用系统蓝；不要用 provider brand color 表达进度条健康状态。
 - 面板圆角、阴影和边缘：由 `NSMenu` 系统绘制。
-- dashboard 内边距：水平 14 pt，顶部 16 pt，底部 10 pt。
+- dashboard 内边距：水平 14 pt，汇总区域上下各 8 pt。
 - 分组之间使用 1 pt 分隔线。
 - 服务状态点占 13 pt 左侧轨道并居中，对齐顶部标题第一个字的视觉中心；服务名、额度行和进度条从该轨道右侧开始，对齐顶部标题第二个字的左边缘。
-- 进度条高度：6 pt，胶囊圆角；0% 不显示蓝色填充。
+- 进度条高度：7 pt，胶囊圆角；0% 不显示蓝色填充。
 
 ## 手动调参入口
 
 - dashboard 的宽高、padding、分隔线间距、行距、字号、字重、状态点轨道和进度条高度集中在 `macos/Sources/QuotaBar/MenuView.swift` 的 `MenuDashboardStyle`。
-- `MenuDashboardStyle.height` 调整 custom dashboard 的高度；如果底部内容被原生菜单项裁切，优先增加该值。
-- `MenuDashboardStyle.topPadding`、`horizontalPadding`、`bottomPadding` 调整 dashboard 内边距。
-- `MenuDashboardStyle.summaryWeight`、`planNameWeight`、`quotaTitleWeight` 调整主要文字粗细。
-- `StatusBarController.swift` 中 `NSHostingView` 使用同一组 `MenuDashboardStyle.width` / `height`，无需重复修改。
+- `NSHostingView` 实测面板高度，打开菜单及数据变化时同步更新。长标题优先换行，倒计时与剩余百分比保留原字号。
 
 ## 组件风格
 
 - 下拉面板：`NSMenu` 承载，不使用自绘 `NSWindow` dropdown。
 - 顶部汇总：两行左右对齐，左侧黑色标题，右侧灰色数值。
-- 服务标题行：左侧状态圆点和服务名，右侧「订阅/数据最后有效日期（灰、小字）」+「月费（次级灰、13pt）」。`needsConfiguration` 时右侧换为隐藏按钮，日期不展示；当 `subscriptionExpiresAt == nil` / `monthlyPrice == nil` / `availability != .available` 时右侧只渲染月费 Text，HStack 自动收缩、Spacer 把价格推回右边缘，不留空隙、不跳行。
+- 服务标题行：左侧状态圆点和服务名，右侧「订阅/数据最后有效日期（灰、小字）」+「月费（次级灰、12pt）」。`needsConfiguration` 时右侧换为隐藏按钮，日期不展示；当 `subscriptionExpiresAt == nil` / `monthlyPrice == nil` / `availability != .available` 时右侧只渲染月费 Text，HStack 自动收缩、Spacer 把价格推回右边缘，不留空隙、不跳行。
 - 额度行：上方一行标签、刷新时间和百分比，下方一条进度。
 - 底部操作：使用原生 `NSMenuItem`，包含图标、标题、系统高亮和快捷键。
 

@@ -769,6 +769,6 @@ final class RefreshCoordinator: ObservableObject {
 
     var autoRefreshText: String {
         let mins = Int(refreshInterval / 60)
-        return "自动刷新 \(mins) 分钟"
+        return "每 \(mins) 分钟刷新"
     }
 }

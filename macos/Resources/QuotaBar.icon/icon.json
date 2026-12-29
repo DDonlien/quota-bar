@@ -1,0 +1,12 @@
+{
+  "fill": { "solid": "extended-srgb:0.065,0.071,0.082,1.000" },
+  "groups": [{
+    "layers": [
+      { "name": "Frame", "image-name": "Frame.svg", "opacity": 0.80 },
+      { "name": "Bars", "image-name": "Bars.svg" }
+    ],
+    "shadow": { "kind": "neutral", "opacity": 0.1 },
+    "specular": true
+  }],
+  "supported-platforms": { "squares": "shared" }
+}

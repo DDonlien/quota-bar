@@ -15,6 +15,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var dashboardItem: NSMenuItem?
     private var dashboardHostingView: NSHostingView<MenuView>?
     private var timeItem: NSMenuItem?
+    private let displayItem = NSMenuItem(title: "显示与排序", action: nil, keyEquivalent: "")
+    private var pinned: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "menuBarPins") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "menuBarPins") }
+    }
 
     let statusItem: NSStatusItem
 
@@ -71,7 +76,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
 
         let snapshots = coordinator.state.snapshots
-        let available = Self.drawableSnapshots(from: snapshots)
+        let available = Self.selectedBars(Self.drawableSnapshots(from: snapshots), pinned: pinned)
 
         // 无论是否刷新中，都画 bars image（保持菜单栏稳定，不闪 spinner）
         let image = Self.makeBarsImage(from: available)
@@ -85,32 +90,47 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 if case .needsConfiguration = $0.availability { return true }
                 return false
             }.count
-            if needsConfigCount > 0 {
+            if !pinned.isEmpty {
+                button.toolTip = "固定的订阅暂无额度 · 可在「显示与排序」中更改"
+            } else if needsConfigCount > 0 {
                 button.toolTip = "Quota Bar · \(needsConfigCount) 个服务待配置"
             } else {
                 button.toolTip = "Quota Bar · 暂无已配置订阅"
             }
         } else {
-            let summary = available.map { snap -> String in
-                if case .loading = snap.availability {
-                    return "\(snap.kind.displayName) 刷新中"
-                }
-                if case .subscriptionExpired = snap.availability {
-                    // v0.8.0：tooltip 提示"已过期"，区别于正常的 0% / 30% 数字
-                    return "\(snap.kind.displayName) 已过期"
-                }
-                let pct = Int((Self.remainingFraction(for: snap) * 100).rounded())
-                return "\(snap.kind.displayName) \(pct)%"
-            }.joined(separator: " · ")
-            button.toolTip = "Quota Bar · \(summary)"
+            button.toolTip = available.map { Self.quotaSummary($0) }.joined(separator: "\n")
         }
+        button.setAccessibilityLabel("Quota Bar")
+        button.setAccessibilityValue(button.toolTip)
+    }
+
+    // 未选择时显示全部。固定项临时不可用时保留入口，不用其他服务冒充。
+    static func selectedBars(_ snapshots: [ProviderSnapshot], pinned: [String]) -> [ProviderSnapshot] {
+        pinned.isEmpty ? snapshots : snapshots.filter { pinned.contains($0.kind.rawValue) }
+    }
+
+    static func quotaSummary(_ snapshot: ProviderSnapshot, hidden: Set<String>? = nil,
+                             order: [String]? = nil) -> String {
+        let name = snapshot.kind.displayName
+        if case .loading = snapshot.availability { return "\(name) 刷新中" }
+        if case .subscriptionExpired = snapshot.availability { return "\(name) 已过期" }
+        let prefs = PreferencesStore.shared
+        let groups = snapshot.subscriptionGroups(
+            customOrder: order ?? prefs.subscriptionGroupOrder(for: snapshot.kind),
+            excluding: hidden ?? prefs.hiddenQuotaItemKeys(for: snapshot.kind))
+        let lines = groups.enumerated().flatMap { index, group in
+            group.items.enumerated().map { position, quota in
+                let layer = index != 0 || position > 1 ? "" : (position == 0 ? "实心 · " : "纹理 · ")
+                return "\(layer)\(quota.displayTitle) 剩余 \(quota.remainingText)"
+            }
+        }
+        return ([name + (snapshot.isStale ? "（缓存）" : "")] + lines).joined(separator: "\n")
     }
 
     /// 画 N 个垂直 bar 的 NSImage（macOS 26 Liquid Glass menu bar widget 规范）。
     ///
     /// 只绘制 `.available` / `.loading` / `.subscriptionExpired` 的 snapshot；
-    /// 高度取该订阅最近重置 quota 窗口的 `remainingFraction`，
-    /// 与 dropdown 中最紧迫周期的读数一致。
+    /// 按首组最短两个周期的剩余比例绘制。
     /// **`.loading` 画 dimmed 50% 占位 bar**，streaming refresh 时随着 provider 一个个
     /// 完成，bar 从"dimmed 占位"渐变为"实际高度"。
     // 三处从 `private` 松到默认 internal（`makeBarsImage`/`layeredFractions`/
@@ -207,6 +227,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                 backingScale: backingScale
             )
 
+            if case .subscriptionExpired = snap.availability {
+                let cross = NSBezierPath()
+                let x = primaryRect.midX, y = layout.imageHeight / 2
+                for sign: CGFloat in [-1, 1] {
+                    cross.move(to: NSPoint(x: x - 1.5, y: y - sign * 2))
+                    cross.line(to: NSPoint(x: x + 1.5, y: y + sign * 2))
+                }
+                NSColor.black.setStroke()
+                cross.lineWidth = 1
+                cross.stroke()
+                continue
+            }
             guard let secondaryFraction else {
                 guard primaryRect.height > 0 else { continue }
                 let path = layout.barPath(at: i, rect: primaryRect)
@@ -347,8 +379,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     ) -> [ProviderSnapshot] {
         // 显示：available（存在可见 quota）/ loading / subscriptionExpired
         // 隐藏：needsConfiguration / notSubscribed / notInstalled / fetchFailed / 全部额度维度已隐藏
-        // v0.8.0：subscriptionExpired 仍画 bar（0% 高度，最小占位），让用户看到
-        // "我知道这个订阅存在但已过期"——区别于 notInstalled（直接不画）。
+        // 已过期保留柱位并画叉，额度用尽保持空白。
         snapshots.filter { snapshot in
             switch snapshot.availability {
             case .available:
@@ -361,48 +392,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    private static func remainingFraction(
-        for snapshot: ProviderSnapshot,
-        now: Date = Date(),
-        hiddenQuotaKeys: Set<String>? = nil
-    ) -> Double {
-        // loading 和 needsConfiguration 都显示 50% 的 bar（loading 用 dimmed alpha 区分）
-        switch snapshot.availability {
-        case .loading, .needsConfiguration:
-            return 0.5
-        case .subscriptionExpired:
-            // v0.8.0：订阅已过期 → bar 高度 0%（与其他"用完"视觉一致），但仍画最小 bar
-            // 占位以让用户知道订阅存在。
-            return 0
-        case .notSubscribed:
-            return 0
-        default:
-            break
-        }
-        guard let quota = statusBarQuota(for: snapshot, now: now, hiddenQuotaKeys: hiddenQuotaKeys) else { return 0 }
-        return max(0, min(1, quota.remainingFraction))
-    }
-
-    private static func statusBarQuota(
-        for snapshot: ProviderSnapshot,
-        now: Date,
-        hiddenQuotaKeys: Set<String>? = nil
-    ) -> QuotaWindow? {
-        // 取用户排序后第一个**订阅组**（top subscription group）里剩余比例最低的可见 quota。
-        // 多订阅组（MiniMax General/Video、Antigravity Gemini/Other）按用户拖拽顺序取排第一的组；
-        // 单一订阅组（Codex/Kimi 整组）取整组最差那条。
-        // bar/灯取值只跟"订阅组顺序"绑定，跟 quota 拖拽顺序解耦。
-        let groupOrder = PreferencesStore.shared.subscriptionGroupOrder(for: snapshot.kind)
-        let hidden = hiddenQuotaKeys ?? PreferencesStore.shared.hiddenQuotaItemKeys(for: snapshot.kind)
-        return snapshot.primarySubscriptionGroupWorstQuota(itemOrder: groupOrder, excluding: hidden)
-    }
-
-    /// 菜单栏图标分层显示（2026-07-09 新增）：每个 bar 最多同时画两层——
-    /// `primary` 固定对应最短周期额度（比如 5 小时），`secondary`（存在的话）固定对应
-    /// 次短周期额度（比如周额度）。跟 `remainingFraction`（单层、按"剩余最少"取值）
-    /// 是两套并行逻辑：单层場景（loading/needsConfiguration/subscriptionExpired/
-    /// notSubscribed，以及只有一条 quota 的 provider）复用同样的固定值语义，`secondary`
-    /// 为 nil，退化成原来的单层画法。
+    /// 第一组内按周期由短到长绘制实心和纹理层，与提示顺序一致。
     static func layeredFractions(
         for snapshot: ProviderSnapshot,
         now: Date = Date(),
@@ -478,7 +468,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             let clampedFraction = max(0, min(1, remainingFraction))
             let scale = max(1, backingScale)
             let exactPixelHeight = clampedFraction * maxBarHeight * scale
-            let barHeight = exactPixelHeight.rounded() / scale
+            let barHeight = clampedFraction > 0 ? max(1, exactPixelHeight.rounded()) / scale : 0
             return NSRect(
                 x: borderWidth + barToLinePadding + CGFloat(index) * (barWidth + gap),
                 y: borderWidth + verticalPadding,
@@ -642,7 +632,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         buildMenuIfNeeded()
     }
 
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === displayItem.submenu { rebuildDisplayMenu(menu) }
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
+        guard menu === self.menu else { return }
         isMenuOpen = true
         buildMenuIfNeeded()
         updateTimeItem()
@@ -654,6 +649,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        guard menu === self.menu else { return }
         isMenuOpen = false
     }
 
@@ -695,7 +691,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         self.dashboardHostingView = dashboardView
         menu.addItem(dashboardItem)
 
-        let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "")
+        let refreshItem = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
         refreshItem.target = self
         refreshItem.isEnabled = true
         if let image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "立即刷新") {
@@ -705,23 +701,28 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
         menu.addItem(refreshItem)
 
-        let timeItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        let timeItem = NSMenuItem.sectionHeader(title: coordinator.lastUpdatedText)
         timeItem.isEnabled = false
         self.timeItem = timeItem
         updateTimeItem()
         menu.addItem(timeItem)
 
-        // v0.3.0-PM-A-006：偏好设置窗口由 PreferencesWindowController 单例承载
-        // （preferences/main 合并进 main 时该菜单项被手动 merge 漏掉，2026-07-05 恢复）。
-        menu.addItem(makeMenuItem(title: "偏好设置...", systemSymbolName: "gearshape", action: #selector(openPreferences), keyEquivalent: ","))
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(makeMenuItem(title: "退出", systemSymbolName: "xmark.square", action: #selector(quit), keyEquivalent: "q"))
+        menu.addItem(.separator())
+        let displayMenu = NSMenu()
+        displayMenu.delegate = self
+        displayItem.submenu = displayMenu
+        menu.addItem(displayItem)
+        menu.addItem(makeMenuItem(title: "设置…", systemSymbolName: "gearshape", action: #selector(openPreferences), keyEquivalent: ","))
+        menu.addItem(.separator())
+        let quitItem = NSMenuItem(title: "退出 Quota Bar", action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
         menu.update()
     }
 
     private func updateTimeItem() {
         guard let timeItem else { return }
-        let timeText = "\(coordinator.autoRefreshText)，\(coordinator.lastUpdatedText)"
+        let timeText = "\(coordinator.lastUpdatedText) · \(coordinator.autoRefreshText)"
         timeItem.title = timeText
         timeItem.attributedTitle = NSAttributedString(
             string: timeText,
@@ -829,6 +830,100 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     // MARK: - 菜单动作
+
+    // NSMenu 的自定义视图不会自动获得方向键导航。把关键操作也交给原生菜单项。
+    private final class DisplayCommand {
+        let run: @MainActor () -> Void
+        init(_ run: @escaping @MainActor () -> Void) { self.run = run }
+    }
+
+    private func rebuildDisplayMenu(_ submenu: NSMenu) {
+        submenu.removeAllItems()
+        let prefs = PreferencesStore.shared
+        let snapshots = coordinator.state.snapshots
+        let kinds = snapshots.map(\.kind)
+        func command(_ title: String, checked: Bool = false, perform: @escaping @MainActor () -> Void) {
+            let item = NSMenuItem(title: title, action: #selector(runDisplayCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = DisplayCommand(perform)
+            item.state = checked ? .on : .off
+            submenu.addItem(item)
+        }
+        submenu.addItem(.sectionHeader(title: "菜单栏显示（可多选）"))
+        command("全部订阅", checked: pinned.isEmpty) { [weak self] in
+            self?.pinned = []
+            self?.refreshStatusItemAppearance()
+        }
+        for kind in ProviderKind.allCases where kinds.contains(kind) || pinned.contains(kind.rawValue) {
+            command(kind.displayName, checked: pinned.contains(kind.rawValue)) { [weak self] in
+                guard let self else { return }
+                let key = kind.rawValue
+                pinned = pinned.contains(key) ? pinned.filter { $0 != key } : pinned + [key]
+                refreshStatusItemAppearance()
+            }
+        }
+        if kinds.count > 1 {
+            submenu.addItem(.separator())
+            submenu.addItem(.sectionHeader(title: "移到最前"))
+            for kind in kinds.dropFirst() {
+                command(kind.displayName) {
+                    prefs.setProviderOrder(Self.promote(kind.rawValue, visible: kinds.map(\.rawValue),
+                                                       saved: prefs.providerOrder()))
+                }
+            }
+        }
+        for snapshot in snapshots {
+            let kind = snapshot.kind
+            let groups = snapshot.subscriptionGroups(customOrder: prefs.subscriptionGroupOrder(for: kind),
+                                                     excluding: prefs.hiddenQuotaItemKeys(for: kind))
+            guard groups.count > 1 else { continue }
+            submenu.addItem(.sectionHeader(title: "\(kind.displayName) · 移到首组"))
+            for group in groups.dropFirst() {
+                command(group.items.first?.displayTitle ?? group.groupKey) {
+                    prefs.setSubscriptionGroupOrder(Self.promote(group.groupKey, visible: groups.map(\.groupKey),
+                        saved: prefs.subscriptionGroupOrder(for: kind)), for: kind)
+                }
+            }
+        }
+        let inactive = ProviderPipelines.supportedProviderKinds.filter { !prefs.isEnabled(kind: $0) }
+        if !inactive.isEmpty {
+            submenu.addItem(.separator())
+            submenu.addItem(.sectionHeader(title: "恢复订阅并继续刷新"))
+            for kind in inactive {
+                command(kind.displayName) { prefs.setEnabled(true, for: kind) }
+            }
+        }
+        if let host = dashboardHostingView {
+            let actions = Self.dashboardButtons(in: host)
+            if !actions.isEmpty {
+                submenu.addItem(.separator())
+                submenu.addItem(.sectionHeader(title: "订阅操作"))
+                for button in actions {
+                    let title = button.commandTitle
+                    command(title) { [weak button] in
+                        guard let button, button.commandTitle == title, button.superview != nil else { return }
+                        button.performClick(nil)
+                    }
+                }
+            }
+        }
+    }
+
+    static func dashboardButtons(in view: NSView) -> [DashboardButton] {
+        if view.isHidden { return [] }
+        if let button = view as? DashboardButton, button.isEnabled, !button.commandTitle.isEmpty {
+            return [button]
+        }
+        return view.subviews.flatMap { dashboardButtons(in: $0) }
+    }
+
+    static func promote(_ key: String, visible: [String], saved: [String]) -> [String] {
+        [key] + visible.filter { $0 != key } + saved.filter { !visible.contains($0) && $0 != key }
+    }
+
+    @objc private func runDisplayCommand(_ sender: NSMenuItem) {
+        (sender.representedObject as? DisplayCommand)?.run()
+    }
 
     @objc private func refreshNow() {
         coordinator.refreshNow()

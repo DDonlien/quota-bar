@@ -9,8 +9,12 @@ import SwiftUI
 /// - Detail 用 `SettingsSection` + `SettingsGroup` + `SettingsRow` 组件拼装
 ///
 /// Sidebar 布局：默认组（无标题）→ 通用 / 模型；Quota Bar 组 → 激活 / 关于。
+@Observable final class SettingsNavigation {
+    var selection: PreferencesSection = .general
+}
+
 struct PreferencesScene: View {
-    @State private var selection: PreferencesSection = .general
+    @Bindable var navigation: SettingsNavigation
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
@@ -36,7 +40,7 @@ struct PreferencesScene: View {
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        List(selection: $selection) {
+        List(selection: $navigation.selection) {
             // 默认组：放在 List 顶层，SwiftUI sidebar style 不渲染 header。
             ForEach(PreferencesSection.allCases.filter { $0.group == .default }) { section in
                 sidebarRow(section)
@@ -72,7 +76,7 @@ struct PreferencesScene: View {
 
     @ViewBuilder
     private var detailView: some View {
-        switch selection {
+        switch navigation.selection {
         case .general: GeneralSettingsView()
         case .models: ModelsSettingsView()
         case .activation: ActivationSettingsView()
@@ -83,11 +87,11 @@ struct PreferencesScene: View {
 }
 
 #Preview("Preferences - General") {
-    PreferencesScene()
+    PreferencesScene(navigation: SettingsNavigation())
         .frame(width: 900, height: 600)
 }
 
 #Preview("Preferences - Models") {
-    PreferencesScene()
+    PreferencesScene(navigation: SettingsNavigation())
         .frame(width: 900, height: 600)
 }

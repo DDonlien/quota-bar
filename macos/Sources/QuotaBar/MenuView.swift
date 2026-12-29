@@ -53,19 +53,17 @@ enum MenuDashboardStyle {
     static let leadingGlyphColumn: CGFloat = 13
     static let statusDotSize: CGFloat = 6
     static let quotaTitleWidth: CGFloat = 120
-    static let quotaRefreshWidth: CGFloat = 72
-    static let percentWidth: CGFloat = 34
 
     // 字号
     static let summaryFontSize: CGFloat = 13
     static let planNameFontSize: CGFloat = 13
-    static let planPriceFontSize: CGFloat = 13
+    static let planPriceFontSize: CGFloat = 12
     /// 计划头部「订阅/数据最后有效日期」标签的字号。
-    /// 比价格小 2pt，让价格仍是右侧视觉锚点。
+    /// 日期与价格使用次级文字色。
     static let planExpiresAtFontSize: CGFloat = 11
     /// 价格与左侧 expiresAt 标签之间的间距。
     static let planPriceTrailingGap: CGFloat = 6
-    static let quotaFontSize: CGFloat = 11
+    static let quotaFontSize: CGFloat = 12
     static let emptyStateTitleSize: CGFloat = 13
     static let emptyStateBodySize: CGFloat = 11
     static let permissionBannerTitleSize: CGFloat = 12
@@ -73,7 +71,7 @@ enum MenuDashboardStyle {
 
     // 字重
     static let summaryWeight: Font.Weight = .medium
-    static let planNameWeight: Font.Weight = .regular
+    static let planNameWeight: Font.Weight = .medium
     static let quotaTitleWeight: Font.Weight = .regular
 }
 
@@ -81,16 +79,16 @@ enum MenuDashboardStyle {
 
 private enum Palette {
     static let text = Color.primary
-    static let secondary = Color.secondary
+    static let secondary = Color.primary.opacity(0.8)
     static let divider = Color.primary.opacity(0.12)
     static let track = Color.primary.opacity(0.08)
     static let trackFailed = Color.primary.opacity(0.05)
-    static let blue = Color(hex: "#0A7CFF")
+    static let blue = Color.accentColor
     static let muted = Color.primary.opacity(0.35)
-    static let warning = Color(hex: "#FF9F0A")
-    static let warningBackground = Color(hex: "#FF9F0A").opacity(0.12)
+    static let warning = Color.orange
+    static let warningBackground = Color.orange.opacity(0.12)
     /// 额度条节奏指示点：比 track 明显、但不用任何状态色，避免和红/橙/绿混淆。
-    static let paceMarker = Color.primary.opacity(0.45)
+    static let paceMarker = Color.primary.opacity(0.68)
 }
 
 // MARK: - 入口视图
@@ -180,9 +178,9 @@ private struct PermissionBannerView: View {
                 } label: {
                     Text("打开系统设置")
                         .font(.system(size: MenuDashboardStyle.permissionBannerBodySize, weight: .medium))
-                        .foregroundStyle(Palette.warning)
+                        .frame(minHeight: 24)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.link)
             }
             .padding(.vertical, 2)
         }
@@ -258,7 +256,7 @@ private struct LoadingStateView: View {
 
 // MARK: - 正常状态
 
-private struct ReadyStateView: View {
+struct ReadyStateView: View {
     let state: DashboardState
     let isRefreshing: Bool
     let onHideKind: ((ProviderKind) -> Void)?
@@ -341,9 +339,10 @@ private struct SummaryView: View {
 
                 HStack(spacing: 4) {
                     if hasStaleData {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 8))
-                            .foregroundStyle(Color(hex: "#FF9F0A"))
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Palette.secondary)
+                            .accessibilityLabel("部分订阅使用缓存数据")
                     }
                     Text(availabilityText)
                         .font(.system(size: MenuDashboardStyle.summaryFontSize, weight: .regular))
@@ -398,11 +397,11 @@ private struct PlanSection: View {
                 } else if snapshot.quotas.isEmpty {
                     // 非授权流程只拿到了 provider 存在的信号（如 tier-only CLI 兜底层），
                     // 额度本身还没有——额度栏自己请求授权，不依赖 header 那边的按钮。
-                    QuotaAuthPromptRow(kind: snapshot.kind, fetchedAt: snapshot.fetchedAt)
+                    NeedsConfigurationRow(kind: snapshot.kind, fetchedAt: snapshot.fetchedAt)
                 } else if visibleQuotas.isEmpty {
-                    // 检测到了额度，但用户把全部维度都在「偏好设置 → 模型」中隐藏了：
+                    // 检测到了额度，但用户把全部维度都在「设置 → 模型」中隐藏了：
                     // 不走缺失授权提示，直接给出清晰的可恢复说明。
-                    StatusRow(text: "已隐藏全部额度维度（可在偏好设置「模型」中恢复）")
+                    StatusRow(text: "已隐藏全部额度维度（可在设置「模型」中恢复）")
                 } else if hasMultipleSubscriptionGroups {
                     // 多订阅组 provider：子组作为拖拽边界存在，但不渲染额外标签行。
                     // 状态灯仍只在 provider header 上显示，组内多条 quota 作为整组移动。
@@ -442,7 +441,6 @@ private struct PlanSection: View {
                 StatusRow(text: "获取失败 · \(reason)")
             }
         }
-        .opacity(snapshot.isStale ? 0.7 : 1.0)
     }
 
     /// v0.8.0：把 `.subscriptionExpired(plan, expiredAt)` 拼成一行用户可读的灰标 hint。
@@ -471,8 +469,8 @@ private struct PlanSection: View {
 /// API 优先级，且**跳过已经完成授权的 tier**——2026-07-09 用户实测 opencode 保存
 /// key 后 dropdown 依然提示"通过 API Key 授权"，是因为之前只看"支不支持"、不看
 /// "是否已配置"）：
-/// - `.webView` → 可点击的「打开 WebView 授权」按钮；
-/// - `.apiKey` → 灰字指向 Preferences（真正的输入框在「偏好设置 → 模型」页）；
+/// - `.webView` → 可点击的「登录并授权」按钮；
+/// - `.apiKey` → 打开「设置 → 模型」填写密钥；
 /// - `nil`（没有任何 tier，或全部 tier 都已完成授权但仍无额度）→ 诚实的终态文案
 ///   "暂无额度数据"，不再展示任何兑现不了的"去授权"承诺。
 ///
@@ -497,14 +495,18 @@ private struct NeedsConfigurationRow: View {
             switch pendingTier {
             case .webView:
                 InlineActionButton(
-                    title: Self.webAuthorizationTitle(for: kind),
+                    title: "登录并授权", provider: kind,
                     action: { WebAuthorizationController.shared.openAuthorization(for: kind) }
                 )
-                .frame(height: 16)
+                .frame(height: 24)
                 .padding(.top, MenuDashboardStyle.quotaRowTop)
                 .padding(.leading, MenuDashboardStyle.leadingGlyphColumn)
             case .apiKey:
-                StatusRow(text: "在 Preferences 中通过 API Key 授权")
+                InlineActionButton(title: "前往设置填写 API 密钥", provider: kind) {
+                    PreferencesWindowController.shared.showModels()
+                }
+                .frame(height: 24)
+                .padding(.leading, MenuDashboardStyle.leadingGlyphColumn)
             case nil:
                 StatusRow(text: "暂无额度数据")
             }
@@ -514,8 +516,22 @@ private struct NeedsConfigurationRow: View {
         }
     }
 
-    private static func webAuthorizationTitle(for kind: ProviderKind) -> String {
-        "打开 WebView 授权"
+}
+
+private struct DragHint: ViewModifier {
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .topLeading) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Palette.secondary)
+                .offset(x: -12, y: 4)
+                .opacity(hovering ? 1 : 0)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
+        .onHover { hovering = $0 }
     }
 }
 
@@ -536,6 +552,7 @@ private struct SubscriptionGroupBlock: View {
             }
         }
         .padding(.leading, MenuDashboardStyle.leadingGlyphColumn)
+        .modifier(DragHint())
         .contentShape(Rectangle())
         .onDrag {
             let provider = NSItemProvider(object: Self.dragString(forGroup: groupKey, kind: snapshot.kind) as NSString)
@@ -628,6 +645,7 @@ private struct DraggablePlanSection: View {
             isLoading: isLoading,
             onHideKind: onHideKind
         )
+        .modifier(DragHint())
         .contentShape(Rectangle())
         .onDrag {
             let provider = NSItemProvider(object: snapshot.kind.rawValue as NSString)
@@ -708,11 +726,12 @@ private struct ProviderDropDelegate: DropDelegate {
 import AppKit
 
 private struct HideButton: NSViewRepresentable {
+    let name: String
     let action: () -> Void
 
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton()
-        if let image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "隐藏") {
+    func makeNSView(context: Context) -> DashboardButton {
+        let button = DashboardButton()
+        if let image = NSImage(systemSymbolName: "pause.circle", accessibilityDescription: "暂停刷新") {
             image.isTemplate = true
             button.image = image
         }
@@ -722,19 +741,28 @@ private struct HideButton: NSViewRepresentable {
         button.target = context.coordinator
         button.action = #selector(Coordinator.tapped)
         button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        button.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        button.setContentHuggingPriority(.defaultLow, for: .vertical)
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
     }
 
-    func updateNSView(_ nsView: NSButton, context: Context) {}
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DashboardButton, context: Context) -> CGSize? {
+        CGSize(width: max(24, nsView.intrinsicContentSize.width), height: 24)
+    }
+
+    func updateNSView(_ nsView: DashboardButton, context: Context) {
+        let label = "停止刷新并隐藏 \(name)"
+        nsView.commandTitle = label
+        nsView.setAccessibilityLabel(label)
+        context.coordinator.action = action
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(action)
     }
 
     class Coordinator: NSObject {
-        let action: () -> Void
+        var action: () -> Void
         init(_ action: @escaping () -> Void) {
             self.action = action
         }
@@ -767,9 +795,9 @@ private struct PlanHeader: View {
     /// 来源的 provider，会展示一个登录了也没用的虚假授权引导（2026-07-08 用户实测
     /// 反馈）。
     /// App 内 WebView 会话是否已经有这个 provider 的登录 Cookie。已登录时不再展示
-    /// 任何"打开 WebView 授权"引导——那是个已经兑现过的承诺，再点一次也不会带来新
+    /// 任何"登录并授权"引导——那是个已经兑现过的承诺，再点一次也不会带来新
     /// 信息（2026-07-09 用户实测：Claude WebView 已登录、额度也正是从 webview 层取到
-    /// 的，但因为账单页日期提取失败，header 右侧仍显示"打开 WebView 授权"，让用户
+    /// 的，但因为账单页日期提取失败，header 右侧仍显示"登录并授权"，让用户
     /// 误以为登录根本没被检测到）。由下方 `.task` 异步填充，初值 false（未知时宁可
     /// 多显示引导，也不隐藏一个真正需要的入口）。
     @State private var webViewSessionAuthorized = false
@@ -848,9 +876,16 @@ private struct PlanHeader: View {
             && !webViewSessionAuthorized
     }
 
-    private static let authPromptText = "打开 WebView 授权"
+    private var loginButton: some View {
+        InlineActionButton(title: "登录并授权", provider: snapshot.kind) {
+            WebAuthorizationController.shared.openAuthorization(for: snapshot.kind)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(height: 24)
+        .accessibilityLabel("登录并授权 \(snapshot.kind.displayName)")
+    }
 
-    /// 「隐藏」按钮只在这个 provider 还没拿到真实额度数据时提供——跟在偏好设置
+    /// 「隐藏」按钮只在这个 provider 还没拿到真实额度数据时提供——跟在设置
     /// 「模型」页把开关关掉是完全同一个动作（见 `RefreshCoordinator.hide(kind:)`），
     /// 持久化后不会再实际发起这个 provider 的任何请求，不是只在 dropdown 里视觉隐藏。
     /// 已经有真实额度的 provider 不提供这个按钮——那种情况下没有"我不用这个"的诉求，
@@ -884,7 +919,7 @@ private struct PlanHeader: View {
                     .minimumScaleFactor(0.9)
                 if let tierName {
                     Text(" · \(tierName)")
-                        .font(.system(size: MenuDashboardStyle.planNameFontSize, weight: .regular))
+                        .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(Palette.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.9)
@@ -893,17 +928,17 @@ private struct PlanHeader: View {
 
             Spacer()
 
+            if snapshot.isStale {
+                Text("缓存")
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondary)
+                    .help("本次未能获取新额度，显示上次成功刷新的数据")
+                    .padding(.trailing, 4)
+            }
             if missingTierNeedsAuth {
                 // TierName 都没拿到：按规格假设价格/到期日/周期也一并拿不到，
                 // 用一个授权引导覆盖整个右侧，不再分别判断。
-                Text(Self.authPromptText)
-                    .font(.system(size: MenuDashboardStyle.planExpiresAtFontSize, weight: .regular))
-                    .foregroundStyle(Palette.secondary)
-                    .underline()
-                    .lineLimit(1)
-                    .onTapGesture {
-                        WebAuthorizationController.shared.openAuthorization(for: snapshot.kind)
-                    }
+                loginButton
                     .help("在 App 内登录 \(snapshot.kind.displayName) 网页一次，后续自动获取档位、价格与到期日")
             } else {
                 HStack(spacing: MenuDashboardStyle.planPriceTrailingGap) {
@@ -921,14 +956,7 @@ private struct PlanHeader: View {
                         // 有 TierName、有额度，但拿不到订阅到期日，且该 provider 支持
                         // WebView 授权：提供与日期同样式的可点击引导（一次授权后
                         // headless 永久静默补日期）。
-                        Text(Self.authPromptText)
-                            .font(.system(size: MenuDashboardStyle.planExpiresAtFontSize, weight: .regular))
-                            .foregroundStyle(Palette.secondary)
-                            .underline()
-                            .lineLimit(1)
-                            .onTapGesture {
-                                WebAuthorizationController.shared.openAuthorization(for: snapshot.kind)
-                            }
+                        loginButton
                             .help("在 App 内登录 \(snapshot.kind.displayName) 网页一次，后续自动获取订阅到期日")
                     }
                     // 没拿到费用（不管是真没有——如 API pay-as-you-go——还是暂未获取）
@@ -943,12 +971,12 @@ private struct PlanHeader: View {
             }
 
             if canHide {
-                HideButton(action: {
+                HideButton(name: snapshot.kind.displayName, action: {
                     onHide?()
                 })
-                .frame(width: 16, height: 16)
+                .frame(width: 24, height: 24)
                 .padding(.leading, 6)
-                .help("隐藏此订阅（等同于在偏好设置「模型」页关闭）")
+                .help("停止刷新并隐藏此订阅，可在「显示与排序」中恢复")
             }
         }
         .task(id: snapshot.fetchedAt) {
@@ -961,61 +989,6 @@ private struct PlanHeader: View {
         }
     }
 }
-
-/// 额度栏目：非授权流程拿不到额度时的引导行（蓝色、可点击）。
-/// 与 header 里 tier/date 缺失时的灰色引导视觉区分——这里是"额度完全没有"，
-/// 优先级更高，用 accent 蓝色强调。
-///
-/// 下划线规则统一：灰色引导（header 里那两处）都带下划线，蓝色引导（这里）
-/// 都不带——颜色本身已经足够表明"可点击"，蓝色 + 下划线是过度强调。
-private struct QuotaAuthPromptRow: View {
-    let kind: ProviderKind
-    let fetchedAt: Date
-
-    @State private var pendingTier: ProviderKind.AuthRemediationTier?
-
-    init(kind: ProviderKind, fetchedAt: Date) {
-        self.kind = kind
-        self.fetchedAt = fetchedAt
-        _pendingTier = State(initialValue: kind.availableAuthRemediationTiers.first)
-    }
-
-    var body: some View {
-        Group {
-            // 跟 `NeedsConfigurationRow` 同一套判断（`firstPendingAuthRemediationTier`：
-            // FDA > WebView > API 优先级 + 跳过已完成授权的 tier），保证同一个 provider
-            // 不会因为落在不同的 availability 分支（这里是 `.available` + 空 quotas，
-            // 那边是 `.needsConfiguration`）而展示两套不一致的引导文案。没有任何待完成
-            // tier 时（Antigravity/opencode 等本来就不支持，或者像 opencode 配好 key
-            // 之后所有 tier 都已完成）只能诚实展示"暂无额度数据"，不能承诺一个登录/
-            // 填 key 了也没用的假入口（2026-07-08/09 用户两次实测反馈）。
-            switch pendingTier {
-            case .webView:
-                Text("打开 WebView 授权")
-                    .font(.system(size: MenuDashboardStyle.quotaFontSize, weight: .medium))
-                    .foregroundStyle(Palette.blue)
-                    .onTapGesture {
-                        WebAuthorizationController.shared.openAuthorization(for: kind)
-                    }
-            case .apiKey:
-                Text("在 Preferences 中通过 API Key 授权")
-                    .font(.system(size: MenuDashboardStyle.quotaFontSize, weight: .regular))
-                    .foregroundStyle(Palette.secondary)
-            case nil:
-                Text("暂无额度数据")
-                    .font(.system(size: MenuDashboardStyle.quotaFontSize, weight: .regular))
-                    .foregroundStyle(Palette.secondary)
-            }
-        }
-        .padding(.top, MenuDashboardStyle.quotaRowTop)
-        .padding(.leading, MenuDashboardStyle.leadingGlyphColumn)
-        .task(id: fetchedAt) {
-            pendingTier = await kind.firstPendingAuthRemediationTier()
-        }
-    }
-}
-
-// MARK: - 额度行
 
 private struct QuotaRows: View {
     let snapshot: ProviderSnapshot
@@ -1094,8 +1067,14 @@ private struct DraggableQuotaRow: View {
 private struct QuotaRow: View {
     let quota: QuotaWindow
 
-    private var percentText: String {
-        "\(Int((quota.remainingFraction * 100).rounded()))%"
+    private func details(at now: Date) -> String {
+        var result = "\(displayTitle)，剩余 \(quota.remainingText)"
+        let reset = refreshText(at: now)
+        if !reset.isEmpty { result += quota.resetsAt.map { $0 > now } == true ? "，\(reset) 后重置" : "，\(reset)" }
+        if let ideal = quota.idealRemainingFraction(relativeTo: now) {
+            result += "。竖线表示按时间进度预计剩余 \(Int((ideal * 100).rounded()))%"
+        }
+        return result
     }
 
     private var displayTitle: String {
@@ -1126,30 +1105,22 @@ private struct QuotaRow: View {
         // TimelineView 只在视图真正显示时驱动，菜单关掉即停，没有后台开销。
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: MenuDashboardStyle.quotaTitleToProgress) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(displayTitle)
                         .font(.system(size: MenuDashboardStyle.quotaFontSize, weight: MenuDashboardStyle.quotaTitleWeight))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(1)
-                        .frame(width: MenuDashboardStyle.quotaTitleWidth, alignment: .leading)
-
-                    Spacer(minLength: 6)
-
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Text(refreshText(at: context.date))
-                        .font(.system(size: MenuDashboardStyle.quotaFontSize, weight: .regular))
+                        .font(.system(size: 11))
                         .foregroundStyle(Palette.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.86)
-                        // 等宽数字：秒级跳动时数字宽度不变，文案不会左右抖。
                         .monospacedDigit()
-                        .frame(width: MenuDashboardStyle.quotaRefreshWidth, alignment: .trailing)
-
-                    Text(percentText)
-                        .font(.system(size: MenuDashboardStyle.quotaFontSize, weight: .regular))
-                        .foregroundStyle(Palette.secondary)
                         .lineLimit(1)
+                        .layoutPriority(1)
+                    Text("剩余 \(quota.remainingText)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
                         .monospacedDigit()
-                        .frame(width: MenuDashboardStyle.percentWidth, alignment: .trailing)
+                        .fixedSize()
                 }
 
                 ProgressPill(
@@ -1158,6 +1129,10 @@ private struct QuotaRow: View {
                     paceMarkerFraction: quota.idealRemainingFraction(relativeTo: context.date)
                 )
             }
+            .contentShape(Rectangle())
+            .help(details(at: context.date))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(details(at: context.date))
         }
         .padding(.top, MenuDashboardStyle.quotaRowTop)
     }
@@ -1298,24 +1273,37 @@ private struct StatusRow: View {
     }
 }
 
+/// 为自定义视图内的按钮提供同名原生菜单命令。
+final class DashboardButton: NSButton {
+    var commandTitle = ""
+}
+
 private struct InlineActionButton: NSViewRepresentable {
     let title: String
+    let provider: ProviderKind
     let action: () -> Void
 
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.tapped))
+    func makeNSView(context: Context) -> DashboardButton {
+        let button = DashboardButton(title: title, target: context.coordinator, action: #selector(Coordinator.tapped))
         button.isBordered = false
         button.bezelStyle = .inline
         button.alignment = .left
         button.font = NSFont.systemFont(ofSize: MenuDashboardStyle.quotaFontSize, weight: .medium)
-        button.contentTintColor = NSColor.controlAccentColor
+        button.contentTintColor = NSColor.linkColor
         button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
     }
 
-    func updateNSView(_ nsView: NSButton, context: Context) {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DashboardButton, context: Context) -> CGSize? {
+        CGSize(width: max(24, nsView.intrinsicContentSize.width), height: 24)
+    }
+
+    func updateNSView(_ nsView: DashboardButton, context: Context) {
         nsView.title = title
+        let label = "\(provider.displayName) · \(title)"
+        nsView.commandTitle = label
+        nsView.setAccessibilityLabel(label)
         context.coordinator.action = action
     }
 
@@ -1341,6 +1329,7 @@ private struct InlineActionButton: NSViewRepresentable {
 private struct ProgressPill: View {
     let value: Double
     var tint: Color = Palette.blue
+    @Environment(\.displayScale) private var displayScale
     /// 节奏指示点位置（0...1，与 `value` 同一条 x 轴）。`nil` 时不画——
     /// 语义见 `QuotaWindow.idealRemainingFraction`。
     var paceMarkerFraction: Double? = nil
@@ -1357,7 +1346,7 @@ private struct ProgressPill: View {
 
                 Capsule()
                     .fill(tint)
-                    .frame(width: proxy.size.width * clampedValue)
+                    .frame(width: clampedValue == 0 ? 0 : max(1 / displayScale, proxy.size.width * clampedValue))
 
                 if let paceMarkerFraction {
                     let clampedMarker = min(max(paceMarkerFraction, 0), 1)

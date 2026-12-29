@@ -283,6 +283,11 @@ struct QuotaWindow: Identifiable, Hashable, Sendable {
         return nil
     }
 
+    var remainingText: String {
+        let percent = Int((remainingFraction * 100).rounded())
+        return remainingFraction > 0 && percent == 0 ? "<1%" : "\(percent)%"
+    }
+
     /// 完整的显示标题："名字 周期标签"。
     /// 如果 `title` 为空，只显示周期标签。
     var displayTitle: String {
@@ -524,7 +529,7 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
         switch availability {
         case .loading:
             // 正在刷新中：灰色"未知"灯，区别于 needsConfiguration（也是灰，但含义不同）。
-            return Color(hex: "#8E8E93")
+            return Color.secondary
         case .available:
             // tier-only 兜底层成功但额度层还没拿到时（如 Claude 只有 CLI 档位、没有
             // 额度数值），`primarySubscriptionGroupWorstQuota` 返回 nil——这里原来
@@ -532,7 +537,7 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
             // 没有真实额度数据时应该是灰色"未知"灯，跟 loading/needsConfiguration
             // 同一套语义，而不是暗示"额度充足"。
             guard let worst = primarySubscriptionGroupWorstQuota(itemOrder: itemOrder, excluding: hiddenKeys) else {
-                return Color(hex: "#8E8E93")
+                return Color.secondary
             }
             let worstFraction = worst.remainingFraction
             if worstFraction == 0 {
@@ -544,12 +549,12 @@ struct ProviderSnapshot: Identifiable, Hashable, Sendable {
             }
         case .subscriptionExpired:
             // v0.8.0：订阅已过期用红色灯，区别于 needsConfiguration 灰 / fetchFailed 橙。
-            return Color(hex: "#FF453A")
+            return Color.red
         case .notSubscribed:
-            return Color(hex: "#8E8E93")
-        case .needsConfiguration: return Color(hex: "#8E8E93")
-        case .notInstalled: return Color(hex: "#8E8E93")
-        case .fetchFailed: return Color(hex: "#FF9F0A")
+            return Color.secondary
+        case .needsConfiguration: return Color.secondary
+        case .notInstalled: return Color.secondary
+        case .fetchFailed: return Color.orange
         }
     }
 

@@ -57,7 +57,14 @@ mkdir -p "$APP_DIR/Contents/Resources"
 # 3. 复制二进制（SwiftPM 6 输出到 arch-specific 路径，用 --show-bin-path 动态拿）
 BIN_PATH="$(swift build --disable-sandbox --show-bin-path)/$EXECUTABLE_NAME"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/$EXECUTABLE_NAME"
-cp "$PROJECT/Resources/$ICON_NAME" "$APP_DIR/Contents/Resources/$ICON_NAME"
+# Icon Composer 生成系统分层图标及 Finder 兼容图标。
+if xcrun --find actool >/dev/null 2>&1; then
+    xcrun actool "$PROJECT/Resources/QuotaBar.icon" --platform macosx --target-device mac \
+        --minimum-deployment-target 26.0 --app-icon QuotaBar --compile "$APP_DIR/Contents/Resources" \
+        --output-partial-info-plist "$BUILD_DIR/IconInfo.plist" --output-format human-readable-text
+else
+    cp "$PROJECT/Resources/$ICON_NAME" "$APP_DIR/Contents/Resources/$ICON_NAME"
+fi
 # 更新助手（v0.11.0-TOOL-A-002）：随包分发，UpdateChecker 通过
 # Bundle.main.url(forResource:) 定位并在安装更新时调用。
 cp "$SCRIPT_DIR/install-update.sh" "$APP_DIR/Contents/Resources/install-update.sh"
@@ -76,6 +83,8 @@ cat > "$APP_DIR/Contents/Info.plist" << PLIST
     <key>CFBundleDisplayName</key>
     <string>Quota Bar</string>
     <key>CFBundleExecutable</key>
+    <string>QuotaBar</string>
+    <key>CFBundleIconName</key>
     <string>QuotaBar</string>
     <key>CFBundleIconFile</key>
     <string>QuotaBar</string>
